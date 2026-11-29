@@ -27,21 +27,21 @@ PALETTE = ["#C9A24B", "#6FB7A0", "#7D8FE0", "#D98C8C", "#B58AD9", "#8FA3B8", "#E
 _CSS = """
 <style>
 .stk-card { background: linear-gradient(160deg, rgba(201,162,75,.08), rgba(38,41,73,.55));
-            border:1px solid rgba(201,162,75,.25); border-radius:14px; padding:14px 16px; height:100%; }
+            border:1px solid rgba(201,162,75,.25); border-radius:0; padding:14px 16px; height:100%; }
 .stk-card .nm { font-weight:700; color:#F8F3E6; font-size:.98rem; }
 .stk-card .big { font-size:1.55rem; font-weight:800; color:#F8F3E6; font-variant-numeric:tabular-nums; }
 .stk-card .sub { color: rgba(242,237,224,.62); font-size:.78rem; margin-top:3px; }
-.stk-bar { height:8px; border-radius:6px; background:rgba(255,255,255,.10); overflow:hidden; margin:8px 0 4px; }
+.stk-bar { height:8px; border-radius:0; background:rgba(255,255,255,.10); overflow:hidden; margin:8px 0 4px; }
 .stk-bar > span { display:block; height:100%; background:linear-gradient(90deg,#EBCC72,#B5862B); }
 .stk-alert { display:flex; gap:10px; align-items:flex-start; padding:9px 0;
              border-bottom:1px solid rgba(255,255,255,.07); font-size:.88rem; color:#F2EDE0; }
 .stk-alert:last-child { border-bottom:none; }
-.stk-tag { flex:none; padding:1px 9px; border-radius:6px; font-size:.74rem; font-weight:700; white-space:nowrap; }
+.stk-tag { flex:none; padding:1px 9px; border-radius:0; font-size:.74rem; font-weight:700; white-space:nowrap; }
 .stk-tag.danger { background:rgba(224,122,122,.22); color:#F5A9A9; }
 .stk-tag.warn   { background:rgba(245,208,140,.18); color:#F5D08C; }
 .stk-tag.info   { background:rgba(157,196,255,.16); color:#9DC4FF; }
 .stk-risk-高 { color:#F5A9A9; } .stk-risk-中 { color:#F5D08C; } .stk-risk-低 { color:#8FE3C0; }
-.stk-fc { border-radius:12px; padding:12px 14px; margin-bottom:10px; font-weight:600; }
+.stk-fc { border-radius:0; padding:12px 14px; margin-bottom:10px; font-weight:600; }
 .stk-fc.danger { background:rgba(224,122,122,.14); border:1px solid rgba(224,122,122,.35); color:#F5A9A9; }
 .stk-fc.warn   { background:rgba(245,208,140,.12); border:1px solid rgba(245,208,140,.35); color:#F5D08C; }
 .stk-fc.ok     { background:rgba(143,227,192,.10); border:1px solid rgba(143,227,192,.30); color:#8FE3C0; }

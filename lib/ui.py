@@ -136,7 +136,7 @@ def inject_css() -> None:
         header[data-testid="stHeader"] {{ background: transparent !important; }}
         /* Streamlitの操作系チップ（Running/Stop・Deploy・上部の虹バー・メニュー）は
            利用者には不要なので隠す。stStatusWidgetはDOMに残すので :has() 判定は効く。 */
-        [data-testid="stToolbar"], [data-testid="stToolbarActions"],
+        [data-testid="stToolbarActions"], [data-testid="stMainMenu"],
         [data-testid="stStatusWidget"], [data-testid="stStatusWidgetContainer"],
         [data-testid="stDecoration"], [data-testid="stAppDeployButton"],
         #MainMenu {{ visibility: hidden !important; opacity: 0 !important;
@@ -149,9 +149,40 @@ def inject_css() -> None:
             color: var(--txt);
         }}
 
-        /* サイドバー完全非表示（タブナビに統一） */
-        section[data-testid="stSidebar"] {{ display:none !important; }}
-        [data-testid="stSidebarCollapsedControl"] {{ display:none !important; }}
+        /* ===== 左の縦メニュー（折りたたみ可） ===== */
+        section[data-testid="stSidebar"] {{
+            background: {NAVY_DEEP} !important;
+            border-right: 1px solid rgba(201,162,75,.25);
+        }}
+        section[data-testid="stSidebar"][aria-expanded="true"] {{
+            width:200px !important; min-width:200px !important; max-width:200px !important;
+        }}
+        /* 通知欄（左下固定）はメニューを開いている間、その右側へ寄せる */
+        @media (min-width: 769px) {{
+            .stApp:has(section[data-testid="stSidebar"][aria-expanded="true"]) .st-key-agent_prog {{
+                left:216px !important; width:min(440px, calc(100vw - 232px)) !important;
+            }}
+        }}
+        /* 開く・閉じるボタンはいつでも見えるようにする */
+        [data-testid="stSidebarCollapseButton"] {{ visibility:visible !important; }}
+        [data-testid="stSidebarCollapseButton"] button, [data-testid="stExpandSidebarButton"] {{
+            border:1px solid rgba(201,162,75,.5) !important; border-radius:0 !important;
+            color: var(--gold-l) !important;
+        }}
+        [data-testid="stSidebarCollapseButton"] button *, [data-testid="stExpandSidebarButton"] * {{
+            color: var(--gold-l) !important;
+        }}
+        .st-key-sidenav {{ gap:2px !important; }}
+        .st-key-sidenav .stButton > button {{
+            width:100%; justify-content:flex-start; min-height:2.5rem; padding:.35rem .9rem;
+            background:transparent; border:0; border-left:3px solid transparent;
+            letter-spacing:.12em;
+        }}
+        .st-key-sidenav .stButton > button > div {{ justify-content:flex-start; }}
+        .st-key-sidenav .stButton > button[kind="primary"] {{
+            background: rgba(201,162,75,.2) !important; color: var(--gold-l) !important;
+            border-left:3px solid var(--gold) !important; box-shadow:none;
+        }}
 
         .block-container, [data-testid="stMainBlockContainer"] {{
             padding-top: 2.6rem !important;
@@ -216,7 +247,7 @@ def inject_css() -> None:
         /* ===== ナビ（上部タブ） ===== */
         [data-testid="stButtonGroup"] {{ display:flex; justify-content:center; gap:6px; }}
         [data-testid="stButtonGroup"] button {{
-            font-weight:700; border-radius:999px !important; padding:.42rem 1.15rem;
+            font-weight:700; border-radius:0 !important; padding:.42rem 1.15rem;
             background: rgba(255,255,255,.04) !important;
             border: 1px solid rgba(201,162,75,.35) !important;
             color: var(--txt) !important;
@@ -237,7 +268,7 @@ def inject_css() -> None:
         .st-key-stepbar [data-testid="stButtonGroup"] {{ justify-content: stretch; gap: 8px; }}
         .st-key-stepbar [data-testid="stButtonGroup"] > div {{ display: flex; gap: 8px; max-width: 100% !important; }}
         .st-key-stepbar [data-testid="stButtonGroup"] button {{
-            flex: 1 1 0; border-radius: 12px !important; min-height: 3.1rem;
+            flex: 1 1 0; border-radius:0 !important; min-height: 3.1rem;
             font-size: 1.02rem; letter-spacing: .02em; padding: .5rem .4rem;
             white-space: nowrap; overflow: visible; text-overflow: clip;
         }}
@@ -248,7 +279,7 @@ def inject_css() -> None:
 
         /* ===== ボタン ===== */
         .stButton > button, .stDownloadButton > button, .stLinkButton > a {{
-            border-radius: 12px;
+            border-radius:0;
             border: 1px solid rgba(201,162,75,.5);
             background: rgba(255,255,255,.04);
             color: var(--txt);
@@ -273,7 +304,7 @@ def inject_css() -> None:
             background: var(--glass);
             border: 1px solid rgba(201,162,75,.25);
             border-left: 4px solid var(--gold);
-            border-radius: 14px;
+            border-radius:0;
             padding: 12px 14px;
             box-shadow: 0 2px 12px rgba(0,0,0,.25);
         }}
@@ -326,7 +357,7 @@ def inject_css() -> None:
         .o-card {{
             background: var(--glass);
             border: 1px solid rgba(201,162,75,.22);
-            border-radius: 14px; padding: 10px 14px; margin-bottom: 8px;
+            border-radius:0; padding: 10px 14px; margin-bottom: 8px;
             box-shadow: 0 2px 10px rgba(0,0,0,.22);
         }}
         .o-name {{ font-weight:700; color:#F8F3E6; font-size:1.12rem; }}
@@ -336,14 +367,14 @@ def inject_css() -> None:
             display:inline-block; margin-top:4px;
             color:#1B1D3E; background: var(--gold);
             font-weight:700; font-size:.88rem;
-            padding:2px 10px; border-radius:8px;
+            padding:2px 10px; border-radius:0;
         }}
 
         /* ===== KPIカード（ダッシュボード） ===== */
         .kpi {{
             background: linear-gradient(160deg, rgba(201,162,75,.10), rgba(38,41,73,.55));
             border: 1px solid rgba(201,162,75,.28);
-            border-radius: 16px; padding: 14px 18px; height: 100%;
+            border-radius:0; padding: 14px 18px; height: 100%;
             box-shadow: 0 4px 18px rgba(0,0,0,.25);
         }}
         .kpi-lbl {{ color: {TXT_SOFT}; font-size:.9rem; letter-spacing:.02em; }}
@@ -365,7 +396,7 @@ def inject_css() -> None:
             position:fixed !important; left:16px; bottom:16px; z-index:1000;
             width:min(440px, calc(100vw - 32px)) !important; max-height:42vh; overflow-y:auto;
             background:rgba(27,29,62,.96); border:1px solid rgba(201,162,75,.45);
-            border-radius:12px; padding:10px 12px; box-shadow:0 8px 28px rgba(0,0,0,.45);
+            border-radius:0; padding:10px 12px; box-shadow:0 8px 28px rgba(0,0,0,.45);
             gap:.5rem;
         }}
         .st-key-agent_prog:not(:has([data-testid="stElementContainer"])) {{
@@ -375,12 +406,12 @@ def inject_css() -> None:
         /* ===== チップ・バッジ ===== */
         .chip {{
             display:inline-block; font-size:.8rem; font-weight:700;
-            padding:2px 10px; border-radius:999px; vertical-align:middle;
+            padding:2px 10px; border-radius:0; vertical-align:middle;
             white-space:nowrap;
         }}
         .ch-badge {{
             display:inline-block; color:#fff; font-size:.78rem; font-weight:700;
-            padding:2px 9px; border-radius:999px; vertical-align:middle;
+            padding:2px 9px; border-radius:0; vertical-align:middle;
             opacity:.92;
         }}
 
@@ -388,7 +419,7 @@ def inject_css() -> None:
         .mill-row {{
             display:flex; align-items:center; justify-content:space-between;
             background: var(--glass);
-            border:1px solid rgba(201,162,75,.22); border-radius:12px;
+            border:1px solid rgba(201,162,75,.22); border-radius:0;
             padding:8px 12px; margin-bottom:6px;
             color: var(--txt);
         }}
@@ -403,9 +434,9 @@ def inject_css() -> None:
         }}
 
         /* ===== 入力・フォーム類の細部 ===== */
-        [data-testid="stForm"] {{ border:1px solid rgba(201,162,75,.2); border-radius:14px; }}
+        [data-testid="stForm"] {{ border:1px solid rgba(201,162,75,.2); border-radius:0; }}
         [data-testid="stExpander"] details {{
-            border:1px solid rgba(201,162,75,.25) !important; border-radius:12px;
+            border:1px solid rgba(201,162,75,.25) !important; border-radius:0;
             background: rgba(255,255,255,.03);
         }}
         a {{ color: var(--gold-l) !important; }}
@@ -707,7 +738,7 @@ def _login_css() -> str:
         [data-testid="stTextInput"] [data-baseweb="input"] {
             background: rgba(255,255,255,.07) !important;
             border: 1px solid rgba(201,162,75,.45) !important;
-            border-radius: 11px !important;
+            border-radius:0 !important;
             overflow: hidden;
         }
         [data-testid="stTextInput"] [data-baseweb="input"] > div,
@@ -737,7 +768,7 @@ def _login_css() -> str:
         [data-testid="stForm"] button[kind="primaryFormSubmit"] {
             background: linear-gradient(180deg, #C9A24B, #A9842F) !important;
             color: #1b1d3e !important; border: none !important;
-            font-weight: 700; letter-spacing: .2em; border-radius: 11px;
+            font-weight: 700; letter-spacing: .2em; border-radius:0;
             padding: .6rem 1rem; box-shadow: 0 6px 20px rgba(201,162,75,.28);
         }
         [data-testid="stForm"] button[kind="primaryFormSubmit"]:hover {
@@ -919,13 +950,44 @@ VIEWS = ["ホーム", "注文", "顧客", "在庫", "分析", "収支", "見積"
          "設定"]
 
 
-def render_nav() -> str:
-    """上部タブナビ。選択中のビュー名を返す。"""
-    sel = st.segmented_control(
-        "ナビ", VIEWS, default=VIEWS[0], key="nav",
-        label_visibility="collapsed",
+def _set_nav(view: str) -> None:
+    st.session_state["nav"] = view
+    st.session_state["_nav_close"] = st.session_state.get("_nav_seq", 0) + 1
+    st.session_state["_nav_seq"] = st.session_state["_nav_close"]
+
+
+def _close_menu_on_phone(seq: int) -> None:
+    """スマホはメニューが画面の上に重なるので、項目を選んだら閉じる。
+    seq を埋め込むのは、同じ中身だと部品が作り直されず2回目から動かないため。"""
+    components.html(
+        """<script>/* %d */
+        (function () {
+          try {
+            var P = window.parent;
+            if (P.innerWidth > 768) return;
+            var b = P.document.querySelector('[data-testid="stSidebarCollapseButton"] button');
+            if (b) b.click();
+          } catch (e) { /* 閉じられなくても本体には影響させない */ }
+        })();
+        </script>""" % seq,
+        height=0,
     )
-    return sel or VIEWS[0]
+
+
+def render_nav() -> str:
+    """左の縦メニュー（折りたたみ可）。選択中のビュー名を返す。"""
+    cur = st.session_state.get("nav")
+    if cur not in VIEWS:
+        cur = st.session_state["nav"] = VIEWS[0]
+    with st.sidebar.container(key="sidenav"):
+        for v in VIEWS:
+            st.button(v, key=f"nav_{v}", width="stretch", on_click=_set_nav, args=(v,),
+                      type="primary" if v == cur else "secondary")
+    seq = st.session_state.pop("_nav_close", None)
+    if seq:
+        with st.sidebar:
+            _close_menu_on_phone(seq)
+    return cur
 
 
 _BOOT_TEMPLATE = """
@@ -1137,7 +1199,7 @@ def setup_page() -> None:
     st.set_page_config(
         page_title="阿部農園基幹システム",
         page_icon=_page_icon(), layout="wide",
-        initial_sidebar_state="collapsed",
+        initial_sidebar_state="auto",
     )
     inject_css()
     _inject_pwa()
