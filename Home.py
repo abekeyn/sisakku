@@ -1173,6 +1173,33 @@ def _recent_shipments(orders_all) -> None:
     st.code(msg, language=None)
 
 
+# 一覧は一度に全部描くと、操作のたびに数百個の部品を作り直して重くなるので、少しずつ出す
+LIST_PAGE = 30
+
+
+def _shown_count(key: str, signature: str) -> int:
+    """一覧に今出す件数。検索や絞り込みを変えたら最初の件数に戻す。"""
+    if st.session_state.get(f"{key}_sig") != signature:
+        st.session_state[f"{key}_sig"] = signature
+        st.session_state[key] = LIST_PAGE
+    return st.session_state.get(key, LIST_PAGE)
+
+
+def _set_shown(key: str, n: int) -> None:
+    st.session_state[key] = n
+
+
+def _more_buttons(key: str, shown: int, total: int, unit: str) -> None:
+    if total <= shown:
+        return
+    st.caption(f"{shown} / {total} {unit}を表示しています（検索は全件が対象です）")
+    c1, c2 = st.columns(2)
+    c1.button("もっと見る", key=f"{key}_more", use_container_width=True,
+              on_click=_set_shown, args=(key, shown + LIST_PAGE))
+    c2.button(f"すべて表示（{total}{unit}）", key=f"{key}_all", use_container_width=True,
+              on_click=_set_shown, args=(key, total))
+
+
 # ===========================================================================
 # 📋 注文（一覧・検索・編集）
 # ===========================================================================
@@ -1200,7 +1227,8 @@ def view_orders():
                   or key in logic.normalize_text(o["product_name"])]
 
     st.caption(f"{len(orders)} 件")
-    for o in orders[:80]:
+    shown = _shown_count("ord_n", f"{flt}|{q.strip()}")
+    for o in orders[:shown]:
         # 削除確認中はこの行を確認表示に置き換える
         if st.session_state.get("del_order") == o["id"]:
             st.markdown(
@@ -1238,8 +1266,7 @@ def view_orders():
             if st.button("🗑 削除", key=f'od{o["id"]}', use_container_width=True):
                 st.session_state["del_order"] = o["id"]
                 st.rerun(scope="fragment")
-    if len(orders) > 80:
-        st.caption(f"…ほか {len(orders)-80} 件（検索で絞り込めます）")
+    _more_buttons("ord_n", shown, len(orders), "件")
 
 
 # ===========================================================================
@@ -1277,7 +1304,8 @@ def view_customers():
         order_counts[o["customer_id"]] = order_counts.get(o["customer_id"], 0) + 1
 
     st.caption(f"{len(customers)} 名")
-    for c in customers:
+    shown = _shown_count("cust_n", q.strip())
+    for c in customers[:shown]:
         n = order_counts.get(c["id"], 0)
         if st.session_state.get("del_cust") == c["id"]:
             st.markdown(
@@ -1310,6 +1338,7 @@ def view_customers():
                     st.rerun(scope="fragment")
             else:
                 st.caption("注文履歴があるため削除不可")
+    _more_buttons("cust_n", shown, len(customers), "名")
 
 
 # ===========================================================================
@@ -2762,13 +2791,19 @@ def _billing_master() -> None:
                    + "／".join(unset))
     custs = db.list_customers()
     cust_opts = {c["id"]: f"{c['name']}（{c.get('company') or '—'}）" for c in custs}
+    # 閉じている請求先の入力欄は作らない（全件ぶん約300個を毎回作り、請求の画面が重かった）
     for c in billing.get_clients():
         mark = "🟢" if c.get("active", True) else "⚪"
-        with st.expander(f"{mark} {c['name']} ／ {c['email']}"):
-            _client_form(c, cust_opts, is_new=False)
+        exp = st.expander(f"{mark} {c['name']} ／ {c['email']}",
+                          key=f"cl_exp_{c['id']}", on_change="rerun")
+        if exp.open:
+            with exp:
+                _client_form(c, cust_opts, is_new=False)
     st.divider()
-    with st.expander("＋ 新しい請求先を追加"):
-        _client_form({}, cust_opts, is_new=True)
+    exp = st.expander("＋ 新しい請求先を追加", key="cl_exp_new", on_change="rerun")
+    if exp.open:
+        with exp:
+            _client_form({}, cust_opts, is_new=True)
 
 
 def view_billing() -> None:

@@ -9,6 +9,7 @@ SQLAlchemyで方言差を吸収。アプリ各所からはこのモジュール�
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unicodedata
@@ -272,11 +273,48 @@ def _get_setting_raw(key: str):
 _BIG_SETTING_KEYS = frozenset({"billing_pending", "billing_receipts", "quotes", "payroll_slips"})
 
 
+_BIG_LAST: dict = {}       # key -> (中身の指紋, 値)。期限切れでも中身が同じなら読み直さない
+
+
 @_cacheable(ttl=600, tag=lambda key: "setting:" + key)
 def _get_setting_raw_big(key: str):
+    last = _BIG_LAST.get(key)
+    if last is not None and get_engine().dialect.name == "postgresql" and get_setting_digest(key) == last[0]:
+        return last[1]          # 数MBを取り直さず、指紋(数十バイト)の確認だけで済ませる
     with get_engine().connect() as c:
         row = c.execute(select(settings.c.value).where(settings.c.key == key)).first()
-    return None if row is None else row[0]
+    raw = None if row is None else row[0]
+    if raw is None:
+        _BIG_LAST.pop(key, None)
+    else:
+        _BIG_LAST[key] = (hashlib.md5(raw.encode("utf-8")).hexdigest(), raw)
+    return raw
+
+
+def prefetch_settings(keys) -> None:
+    """まだキャッシュに無い（期限切れの）小さな設定を、1回の問い合わせでまとめて読んでおく。
+    読み方が違うだけで、値と有効期限は get_setting で1件ずつ読んだ場合と同じ。"""
+    if not _cache_enabled():
+        return
+    now = _time.time()
+    with _CLOCK:
+        missing = {}
+        for k in keys:
+            if k in _BIG_SETTING_KEYS:
+                continue
+            hit = _CACHE.get(("_get_setting_raw", (k,), ()))
+            if not hit or hit[0] <= now:
+                missing[k] = _VERS.get("setting:" + k, 0)
+    if len(missing) < 2:
+        return
+    with get_engine().connect() as c:
+        rows = c.execute(select(settings.c.key, settings.c.value)
+                         .where(settings.c.key.in_(list(missing)))).all()
+    found = {r[0]: r[1] for r in rows}
+    with _CLOCK:
+        for k, ver in missing.items():
+            if _VERS.get("setting:" + k, 0) == ver:      # 読んでいる間に書き込まれていなければ保存
+                _CACHE[("_get_setting_raw", (k,), ())] = (now + 120, "setting:" + k, _pickle.dumps(found.get(k)))
 
 
 def get_setting(key: str, default=None):

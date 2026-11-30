@@ -7,6 +7,7 @@ from pathlib import Path
 from . import db, exporter, logic, seed
 
 ROOT = Path(__file__).resolve().parent.parent
+_db_ready = False       # 表の確認・列の追加などは、起動したアプリで1回済めばよい
 
 
 def _find_issued_csv() -> Path | None:
@@ -26,6 +27,23 @@ def ensure_initialized() -> None:
     except Exception:  # noqa: BLE001  streamlit外（エージェント等）でも動くように
         st = None
 
+    global _db_ready
+    if not _db_ready:
+        _prepare_db()
+        _db_ready = True        # 途中で失敗したら立てず、次の人が開いたときにやり直す
+
+    # 予約された出力の書き出し（PCローカルのときだけ。クラウドは常駐エージェントが担当）
+    if exporter.is_local_pc():
+        try:
+            exporter.process_pending()
+        except Exception:  # noqa: BLE001
+            pass
+
+    if st is not None:
+        st.session_state["_init_done"] = True
+
+
+def _prepare_db() -> None:
     db.init_db()
     logic.seed_default_products()
 
@@ -45,13 +63,3 @@ def ensure_initialized() -> None:
             "name": "", "kana": "", "tel": "",
             "zip": "", "address": "", "address2": "",
         })
-
-    # 予約された出力の書き出しはPCローカルのときだけ（クラウドは常駐エージェントが担当）
-    if exporter.is_local_pc():
-        try:
-            exporter.process_pending()
-        except Exception:  # noqa: BLE001
-            pass
-
-    if st is not None:
-        st.session_state["_init_done"] = True

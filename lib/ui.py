@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
 import streamlit as st
@@ -97,10 +98,28 @@ STATUS_LABELS = {
 
 @lru_cache(maxsize=4)
 def _logo_b64(filename: str) -> str:
+    """画像をbase64で返す。画面は操作のたびに描き直され、そのたびに画像も送られるので、
+    表示に必要な大きさまで縮めてから使う（元のファイルは変えない）。"""
     p = ROOT / filename
     if not p.exists():
         return ""
-    return base64.b64encode(p.read_bytes()).decode()
+    data = p.read_bytes()
+    try:
+        from PIL import Image
+        im = Image.open(BytesIO(data))
+        if im.height > 320 and filename != "app_icon.png" and filename != "icon.png":
+            im.thumbnail((10000, 320), Image.LANCZOS)       # 表示は最大104px（3倍の画面まで鮮明）
+        elif im.mode == "RGB":
+            im = im.quantize(colors=128, dither=Image.Dither.NONE)   # 単色のアイコンは色数を絞る
+        else:
+            return base64.b64encode(data).decode()
+        buf = BytesIO()
+        im.save(buf, "PNG", optimize=True)
+        if buf.tell() < len(data):
+            data = buf.getvalue()
+    except Exception:  # noqa: BLE001  縮められなければ元のまま送る
+        pass
+    return base64.b64encode(data).decode()
 
 
 @lru_cache(maxsize=1)
@@ -495,10 +514,9 @@ def _pwa_config() -> str:
             # 横長ロゴ（郡山/福島の文字が端にある）が円形マスクで切れないよう
             # maskableは付けず "any" のみにする。
             "icons": [
-                {"src": icon_uri, "sizes": "192x192", "type": "image/png",
-                 "purpose": "any"},
-                {"src": icon_uri, "sizes": "512x512", "type": "image/png",
-                 "purpose": "any"},
+                # src はブラウザ側で cfg.icon を入れる（同じ画像を何度も送らない）
+                {"src": "", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                {"src": "", "sizes": "512x512", "type": "image/png", "purpose": "any"},
             ],
         },
         "meta": [
@@ -564,6 +582,7 @@ def _inject_pwa() -> None:
             // manifestは親オリジンのblobとして配信し、start_url/scopeは
             // 実ページの絶対URLにする（data:URIだと相対解決が壊れるため）。
             var m = cfg.manifest;
+            m.icons.forEach(function (i) { i.src = cfg.icon; });
             var base = loc.origin + loc.pathname;
             m.start_url = base;
             m.scope = base;
@@ -1067,11 +1086,14 @@ export default function (component) {
 }
 """
 
-_nav_component = st.components.v2.component(
-    "abe_side_menu",
-    html='<div class="nav"></div><div class="hint">ドラッグで並べ替え<br>（スマホは長押し）</div>',
-    css=_NAV_CSS, js=_NAV_JS,
-)
+def _nav_component():
+    """部品の登録は画面を描くたびに行う（読み込み時の1回だけだと、Streamlit側の登録が作り直されたときに
+    「登録されていない」エラーでメニューが出なくなる。同じ内容の再登録は何も起きない）。"""
+    return st.components.v2.component(
+        "abe_side_menu",
+        html='<div class="nav"></div><div class="hint">ドラッグで並べ替え<br>（スマホは長押し）</div>',
+        css=_NAV_CSS, js=_NAV_JS,
+    )
 
 
 def nav_order() -> list[str]:
@@ -1100,7 +1122,7 @@ def render_nav() -> str:
     if cur not in VIEWS:
         cur = st.session_state["nav"] = VIEWS[0]
     with st.sidebar:
-        _nav_component(key="navmenu", data={"items": nav_order(), "current": cur},
+        _nav_component()(key="navmenu", data={"items": nav_order(), "current": cur},
                        on_go_change=_on_nav_go, on_order_change=_on_nav_order)
     seq = st.session_state.pop("_nav_close", None)
     if seq:
@@ -1314,6 +1336,16 @@ def _scroll_diag() -> None:
     components.html(_SCROLL_DIAG_JS, height=0, width=0)
 
 
+# 画面を開くと読む小さな設定。1件ずつ読むと、クラウド(米国)とDB(ソウル)の往復が件数ぶんかかる。
+_PREFETCH_KEYS = (
+    "nav_order", "billing_clients", "stock_config", "ledger_flags", "sender", "seeded",
+    "b2_fetch_result", "b2_history_result", "b2_pickup_result", "b2_pickup_options", "last_shipped_count",
+    "costing", "quick_quote_prices", "quote_last_doc_no", "quote_show_tax", "quote_mail_tmpl", "quote_folder",
+    "paysheet_history", "billing_sent_history", "payroll_employees", "payroll_employer", "payroll_folder",
+    "base_config", "shopify_config", "mail_config", "print_email", "dispatch_message", "yamato_config",
+)
+
+
 def setup_page() -> None:
     st.set_page_config(
         page_title="阿部農園基幹システム",
@@ -1324,5 +1356,9 @@ def setup_page() -> None:
     _inject_pwa()
     loading_gate()
     require_login()
+    try:
+        db.prefetch_settings(_PREFETCH_KEYS)
+    except Exception:  # noqa: BLE001  先読みできなくても、必要なときに1件ずつ読めば動く
+        pass
     render_header()
     _scroll_diag()
