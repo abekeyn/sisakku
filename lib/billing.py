@@ -291,7 +291,7 @@ def prepare_month(client_id: str, ym: str, issue_date: date, total_kg: float | N
     client = get_client(client_id)
     if not client:
         return {"ok": False, "msg": "請求先マスタが見つかりません"}
-    done = monthly_invoices(client_id, ym)      # 画面の表が古くても、ここで必ず止める
+    done = monthly_invoices(client_id, ym, get_pendings(fresh=True))      # 画面の表が古くても、ここで必ず止める
     if done:
         return {"ok": False, "msg": _already_msg(ym, done)}
     row = next((r for r in month_summary(ym) if r["client_id"] == client_id), None)
@@ -305,7 +305,7 @@ def prepare_month(client_id: str, ym: str, issue_date: date, total_kg: float | N
                        amount_override=int(amount) if amount is not None else None)
     if not r.get("ok"):
         return r
-    allp = get_pendings()
+    allp = get_pendings(fresh=True)
     p = allp[r["key"]]
     p["rows"] = row["rows"]
     p["warning"] = row["warning"]
@@ -367,8 +367,10 @@ def preload_pdfs(records) -> None:
 
 
 # ===== 承認フロー =================================================================
-def get_pendings() -> dict:
-    return db.get_setting(PENDING_KEY) or {}
+def get_pendings(fresh: bool = False) -> dict:
+    """請求書の記録。内容を書き戻す処理では fresh=True で読む。
+    控え(キャッシュ)のまま書き戻すと、別の場所で確定・送信した結果が「未確定」に戻り、二重送信につながる。"""
+    return (db.get_setting_live(PENDING_KEY) if fresh else db.get_setting(PENDING_KEY)) or {}
 
 
 def _save_pendings(p: dict) -> None:
@@ -380,7 +382,7 @@ def prepare_client(client: dict, target_ym: str, soffice: str = "soffice",
                    workdir: str | Path = ".") -> dict:
     """1請求先の当月分を作成し承認待ちに登録。返り値はpendingの要約。"""
     y, m = int(target_ym[:4]), int(target_ym[5:7])
-    done = monthly_invoices(client["id"], target_ym)
+    done = monthly_invoices(client["id"], target_ym, get_pendings(fresh=True))
     if done:    # 先に手動でまとめて作ってあれば、自動作成では作らない（番号も払い出さない）
         return {"client_id": client["id"], "status": "already", "name": client["name"],
                 "amount": done[0].get("amount") or 0,
@@ -412,7 +414,7 @@ def prepare_client(client: dict, target_ym: str, soffice: str = "soffice",
         "pdf_name": pdf_filename(info["issue_date"]),
         "status": "pending", "prepared_at": datetime.now().isoformat(timespec="seconds"),
     }
-    allp = get_pendings()
+    allp = get_pendings(fresh=True)
     allp[f"{client['id']}:{target_ym}"] = pending
     _save_pendings(allp)
     return {"client_id": client["id"], "name": client["name"],
@@ -441,7 +443,7 @@ def regenerate_pending(pending_key: str, qty: float, unit_price: float,
     """
     from . import invoice_pdf
 
-    allp = get_pendings()
+    allp = get_pendings(fresh=True)
     p = allp.get(pending_key)
     if not p:
         return {"ok": False, "msg": "対象の請求書が見つかりません"}
@@ -594,7 +596,7 @@ def prepare_manual(client_id: str, issue_date: date, qty: float, unit_price: flo
         "pdf_name": invoice_pdf.invoice_filename(issue_date, client["name"]),
         "status": "pending", "prepared_at": datetime.now().isoformat(timespec="seconds"),
     }
-    allp = get_pendings()
+    allp = get_pendings(fresh=True)
     # 同時に2件作っても別のキーになるよう、ミリ秒まで使い、既にあれば加算して避ける
     # （秒単位だと、同じ秒に作った2件目が1件目を上書きして消してしまう）
     stamp = int(datetime.now().timestamp() * 1000)
@@ -665,7 +667,7 @@ def _finalize_pending(pending_key: str, p: dict, allp: dict) -> None:
 @_locked
 def send_pending(pending_key: str) -> dict:
     """承認待ち1件をメールで顧客へ送信し、確定する。pending_key='client:ym'。"""
-    allp = get_pendings()
+    allp = get_pendings(fresh=True)
     p = allp.get(pending_key)
     if not p:
         return {"ok": False, "msg": "対象の請求書が見つかりません"}
@@ -701,7 +703,7 @@ def confirm_pending(pending_key: str) -> dict:
     続けて呼ぶこと（PC上ならその場で保存、クラウドなら常駐エージェントが
     次回のポーリングで保存する）。
     """
-    allp = get_pendings()
+    allp = get_pendings(fresh=True)
     p = allp.get(pending_key)
     if not p:
         return {"ok": False, "msg": "対象の請求書が見つかりません"}
@@ -719,7 +721,7 @@ def confirm_pending(pending_key: str) -> dict:
 
 @_locked
 def discard_pending(pending_key: str) -> None:
-    allp = get_pendings()
+    allp = get_pendings(fresh=True)
     if pending_key in allp:
         del allp[pending_key]
         _save_pendings(allp)
@@ -786,7 +788,7 @@ def save_receipt(client_id: str, issue_date: date, doc_no, pdf_bytes: bytes,
     増やさない）。前回書き出したファイルと名前が変わる場合（発行日が変わった等）は、
     sync_receipts() が旧ファイルを消す。
     """
-    receipts = db.get_setting(RECEIPTS_KEY) or {}
+    receipts = db.get_setting_live(RECEIPTS_KEY) or {}
     prev = ""
     for old in [k for k, v in receipts.items()
                 if _receipt_matches(v, client_id, issue_date, invoice_key)]:
@@ -905,7 +907,7 @@ def sync_receipts() -> list[dict]:
     請求書.pdf）と命名規則がずれるため、フォルダ名に合わせて統一する。
     """
     out = []
-    receipts = db.get_setting(RECEIPTS_KEY) or {}
+    receipts = db.get_setting_live(RECEIPTS_KEY) or {}
     changed = False
     for rid, r in receipts.items():
         if r.get("synced_to_folder"):
@@ -940,7 +942,7 @@ def sync_invoices() -> list[dict]:
     請求先が対象。
     """
     out = []
-    allp = get_pendings()
+    allp = get_pendings(fresh=True)
     changed = False
     for key, p in allp.items():
         if p.get("status") != "sent" or p.get("synced_to_folder"):
@@ -965,7 +967,7 @@ def sync_invoices() -> list[dict]:
 def sync_local_xlsx() -> list[dict]:
     """送信済みだがローカル台帳未反映の請求書を、各請求先のlocal_xlsxへ追記。"""
     out = []
-    allp = get_pendings()
+    allp = get_pendings(fresh=True)
     changed = False
     for key, p in allp.items():
         if p.get("status") != "sent" or p.get("synced_to_xlsx"):
@@ -979,7 +981,8 @@ def sync_local_xlsx() -> list[dict]:
         xlsx = client["local_xlsx"].strip()
         from lib import granada_invoice as gi  # win32com（PC専用）
         info = gi.generate(p["target_ym"], p["qty"], xlsx_path=Path(xlsx),
-                           out_dir=Path(xlsx).parent, doc_no=p["doc_number"])
+                           out_dir=Path(xlsx).parent, doc_no=p["doc_number"],
+                           item_desc=client.get("item_desc") or None)
         p["synced_to_xlsx"] = True
         p["synced_at"] = datetime.now().isoformat(timespec="seconds")
         changed = True

@@ -276,7 +276,7 @@ _BIG_SETTING_KEYS = frozenset({"billing_pending", "billing_receipts", "quotes", 
 _BIG_LAST: dict = {}       # key -> (中身の指紋, 値)。期限切れでも中身が同じなら読み直さない
 
 
-@_cacheable(ttl=600, tag=lambda key: "setting:" + key)
+@_cacheable(ttl=60, tag=lambda key: "setting:" + key)
 def _get_setting_raw_big(key: str):
     last = _BIG_LAST.get(key)
     if last is not None and get_engine().dialect.name == "postgresql" and get_setting_digest(key) == last[0]:
@@ -471,7 +471,7 @@ def set_setting(key: str, value) -> None:
         else:
             c.execute(insert(settings).values(key=key, value=payload))
     if key in _BIG_SETTING_KEYS:
-        _prime_cache("_get_setting_raw_big", (key,), "setting:" + key, payload, 600)
+        _prime_cache("_get_setting_raw_big", (key,), "setting:" + key, payload, 60)
     else:
         _prime_cache("_get_setting_raw", (key,), "setting:" + key, payload, 120)
 

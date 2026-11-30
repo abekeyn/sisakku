@@ -119,7 +119,8 @@ def _peek_sheets(xlsx_path: Path) -> tuple[list[str], int]:
 
 
 def generate(target_ym: str, qty: float, xlsx_path: Path = INVOICE_XLSX,
-             out_dir: Path = OUT_DIR, doc_no: int | None = None) -> dict:
+             out_dir: Path = OUT_DIR, doc_no: int | None = None,
+             item_desc: str | None = None) -> dict:
     """target_ym('YYYY-MM') の請求書シートを追加し、当該シートをPDF出力する。
 
     既存の最新シートを Excel でそのまま複製するため、書式・結合・印刷設定を完全継承。
@@ -173,6 +174,8 @@ def generate(target_ym: str, qty: float, xlsx_path: Path = INVOICE_XLSX,
         ws.Range("J1").Value2 = issue_serial                 # 発行日（末日）
         ws.Range("B9").Value = f"下記の通り、{m}月分をご請求申し上げます。"
         ws.Range("F18").Value = qty                          # 数量（5kg換算個数）
+        if item_desc:
+            ws.Range("B18").Value = item_desc                # 品名（年度の切り替えを反映する）
         wb.Save()
         ws.ExportAsFixedFormat(0, str(out_pdf))              # 0=PDF, このシートのみ
         wb.Close(SaveChanges=False)
