@@ -238,18 +238,30 @@ def inject_css() -> None:
 
         /* ===== ブランドヘッダー ===== */
         .brand-bar {{
-            display:flex; align-items:center; justify-content:center; gap:.65rem;
+            display:flex; align-items:center; justify-content:center; gap:1rem;
             padding: 0 0 .3rem;
         }}
         .brand-bar img {{
-            height: clamp(38px, 9vw, 50px);
+            height: clamp(56px, 15vw, 92px);
             filter: brightness(0) invert(1) drop-shadow(0 0 10px rgba(201,162,75,.35));
             opacity:.95;
         }}
         .brand-bar .t {{
             font-family:'Shippori Mincho',serif; color:var(--txt);
-            font-weight:700; font-size: clamp(.8rem, 2.9vw, 1.1rem); letter-spacing:.08em;
+            font-weight:700; font-size: clamp(1.05rem, 4.8vw, 2rem); letter-spacing:.08em;
             white-space:nowrap; text-shadow: 0 1px 14px rgba(0,0,0,.4);
+        }}
+
+        /* ===== 画面名（各画面の一番上） ===== */
+        .page-title {{
+            position:relative; margin:.5rem 0 .9rem; padding:0 0 .45rem;
+            font-family:'Shippori Mincho',serif; font-weight:700; color:var(--txt);
+            font-size: clamp(1.55rem, 6vw, 2.2rem); letter-spacing:.18em; line-height:1.25;
+            border-bottom:1px solid rgba(201,162,75,.35);
+        }}
+        .page-title::after {{
+            content:""; position:absolute; left:0; bottom:-2px; width:3.4rem; height:3px;
+            background:var(--gold);
         }}
 
         /* ===== ナビ（上部タブ） ===== */
@@ -869,6 +881,11 @@ def _login_transition() -> None:
         </div>
         """
     )
+
+
+def page_title(name: str) -> None:
+    """画面の一番上に、今どの画面かを出す。"""
+    st.markdown(f'<div class="page-title">{name}</div>', unsafe_allow_html=True)
 
 
 def section(title: str, sub: str = "") -> None:

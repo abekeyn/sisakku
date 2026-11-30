@@ -2807,7 +2807,6 @@ def _billing_master() -> None:
 
 
 def view_billing() -> None:
-    st.subheader("📨 請求")
     tab_issue, tab_pay, tab_master = st.tabs(
         ["請求書の発行・送信", "支払い用QR", "請求先マスタ"])
     with tab_issue:
@@ -3170,7 +3169,6 @@ def _payroll_master() -> None:
 
 
 def view_payroll() -> None:
-    st.subheader("💴 給与")
     tab_issue, tab_hist, tab_master = st.tabs(
         ["給与明細の発行", "発行履歴", "従業員・支払者"])
     with tab_issue:
@@ -3539,7 +3537,6 @@ def _bank_box() -> None:
 
 
 def view_quote() -> None:
-    st.subheader("🧾 見積")
     _bank_box()
     tab_simple, tab_issue, tab_hist, tab_mail = st.tabs(
         ["かんたん見積", "見積書の作成・送信", "発行履歴", "メール文面"])
@@ -3923,8 +3920,7 @@ LEDGER_HELP = """
 
 
 def view_ledger() -> None:
-    st.subheader("📒 帳簿（食糧法第48条）")
-    st.caption("届出事業者は帳簿を備え、種類別に①買受数量②販売数量③在庫数量を記載して"
+    st.caption("食糧法第48条の帳簿です。届出事業者は帳簿を備え、種類別に①買受数量②販売数量③在庫数量を記載して"
                "3年間保存する義務があります。")
     with st.expander("📖 使い方（はじめての方はこちら）"):
         st.markdown(LEDGER_HELP)
@@ -4243,7 +4239,6 @@ def _costing_defaults(s: dict) -> None:
 
 
 def view_costing() -> None:
-    st.subheader("💰 収支")
     s = costing.load()
     tab_price, tab_cost, tab_year, tab_def = st.tabs(
         ["価格くらべ", "生産原価", "年間収支", "既定値"])
@@ -4266,6 +4261,7 @@ if "nav_goto" in st.session_state:
 view = ui.render_nav()
 _auto_sync_history()
 _agent_progress()
+ui.page_title(view)          # 画面名はメニューと同じ名前で、全画面そろえて出す
 if view == "ホーム":
     view_home()
 elif view == "注文":
