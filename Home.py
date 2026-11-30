@@ -2889,12 +2889,12 @@ def _paysheet_issue() -> None:
 
     c1, c2 = st.columns([3, 2])
     invoice_to = c1.text_input("宛名", value=(src or {}).get("invoice_to", ""),
-                               key="ps_to", placeholder="例：株式会社グラナダ")
+                               key=f"ps_to_{picked}", placeholder="例：株式会社グラナダ")
     issue_dt = c2.date_input("発行日", value=today(), key="ps_date")
     c3, c4 = st.columns([3, 2])
     item_name = c3.text_input("品名（Squareの決済画面にも出ます）",
                               value=(src or {}).get("item_desc", ""),
-                              key="ps_item", placeholder="例：精米30kg（卸）")
+                              key=f"ps_item_{picked}", placeholder="例：精米30kg（卸）")
     amount = c4.number_input("金額（円・税込）", min_value=1, step=100, value=14500,
                              key="ps_amount")
     show_bank = st.checkbox("振込先も載せる", value=True, key="ps_bank")
