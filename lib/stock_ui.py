@@ -249,8 +249,9 @@ def _plan_panel(m: dict) -> None:
     """月の使える量（白米換算）と、今月あと何kg売れるか・売らないと余る量。"""
     pl = m["plan"]
     ui.section("今月の販売キャパ（白米換算）",
-               f'玄米は白米に換算（歩留まり{pl["yield"] * 100:.0f}%）。次の新米（{int(pl["harvest_ym"][5:])}月）までの'
-               f'{pl["n_months"]}か月で割った「1か月に使える量」です')
+               f'玄米は白米に換算（歩留まり{pl["yield"] * 100:.0f}%）。{m["cur_ym"][:4]}年{int(m["cur_ym"][5:])}月から'
+               f'{stock.month_end_text(pl["harvest_ym"])}までの{pl["n_months"]}か月で割った「1か月に使える量」です')
+    until = stock.month_end_text(pl["harvest_ym"])
     if not m["has_base"] or pl["start_w"] <= 0:
         st.info("在庫がまだ登録されていません。「在庫の登録・修正」で月末在庫を入れると、ここに月の使える量が出ます。")
         return
@@ -267,12 +268,12 @@ def _plan_panel(m: dict) -> None:
                                           f'超過 {_kg(-left)}'), sub_left), unsafe_allow_html=True)
     sp = pl["surplus_w"]
     if sp is None:
-        k[3].markdown(ui.kpi("新米までの見込み", "—", ""), unsafe_allow_html=True)
+        k[3].markdown(ui.kpi(f"{until}の見込み", "—", ""), unsafe_allow_html=True)
     elif sp >= 0:
-        k[3].markdown(ui.kpi("新米までの見込み", f'余り {_kg(sp)}',
+        k[3].markdown(ui.kpi(f"{until}の見込み", f'余り {_kg(sp)}',
                              f'今のペース 月{_n(pl["pace_w"])}kg のままなら'), unsafe_allow_html=True)
     else:
-        k[3].markdown(ui.kpi("新米までの見込み", f'不足 {_kg(-sp)}',
+        k[3].markdown(ui.kpi(f"{until}までの見込み", f'不足 {_kg(-sp)}',
                              f'今のペース 月{_n(pl["pace_w"])}kg のままなら'), unsafe_allow_html=True)
 
     ratio = min(max(pl["mtd_w"] / pl["target_w"], 0.0), 1.0) if pl["target_w"] > 0 else 0.0
@@ -286,14 +287,14 @@ def _plan_panel(m: dict) -> None:
     if sp is not None and sp > 0:
         gap = max(pl["need_gap"], 0)
         st.markdown(
-            f'<div class="stk-fc warn">このペースだと、次の新米までに白米換算で約{_n(sp)}kg余ります</div>'
+            f'<div class="stk-fc warn">このペースだと、{until}の時点で白米換算で約{_n(sp)}kg余ります</div>'
             f'<div class="stk-card"><div class="sub">余らせないためには、月{_n(pl["target_w"])}kg'
             f'（今のペースより月{_n(gap)}kg多く）売る必要があります。'
             f'今月はあと{_n(max(left, 0))}kg売れば計画どおりです。</div></div>',
             unsafe_allow_html=True)
     elif sp is not None:
         st.markdown(
-            f'<div class="stk-fc danger">このペースだと、新米の前に白米換算で約{_n(-sp)}kg足りなくなります</div>'
+            f'<div class="stk-fc danger">このペースだと、{until}までに白米換算で約{_n(-sp)}kg足りなくなります</div>'
             f'<div class="stk-card"><div class="sub">1か月に使える量は{_n(pl["target_w"])}kgです。'
             f'今のペース（月{_n(pl["pace_w"])}kg）を抑えるか、追加の仕入を検討してください。</div></div>',
             unsafe_allow_html=True)
@@ -395,8 +396,10 @@ def _client_usage_panel(m: dict) -> None:
 def _headroom_panel(m: dict) -> None:
     """新規契約に回せる量（毎月・白米換算）。新しい取引先をどれくらい取っていいかの目安。"""
     h = m["headroom"]
-    ui.section("新規契約の余白（毎月あと何kg取れるか）",
-               f'いまの在庫から、次の新米（{int(h["harvest_ym"][5:])}月）まで足りる範囲で、来月から毎月何kg増やせるか（白米換算）')
+    until = stock.month_end_text(h["harvest_ym"])
+    nym = stock.month_end_text(m["cur_ym"], 1)[:-1]      # 来月（例：2026年12月）
+    ui.section(f"新規契約の余白（{until}まで、毎月あと何kg取れるか）",
+               f'いまの在庫で{until}まで足りる範囲で、{nym}から毎月何kg増やせるか（白米換算）')
     if not h["ok"]:
         st.caption("在庫が未登録、または次の新米までの月数が残っていないため、算出できません。")
         return
@@ -410,17 +413,22 @@ def _headroom_panel(m: dict) -> None:
                    f'毎月の消費 {_n(sc["monthly"])}kg が続く前提')
         else:
             val = f'不足 {_kg(-room)}'
-            sub = f'すでにこの前提だけで新米前に足りなくなる見込み（毎月の消費 {_n(sc["monthly"])}kg）'
+            sub = f'この前提だけで{until}より前に足りなくなる見込み（毎月の消費 {_n(sc["monthly"])}kg）'
         col.markdown(ui.kpi(sc["label"], val, sub), unsafe_allow_html=True)
-    st.caption(f'いまの在庫 {_n(h["stock"])}kg（白米換算）／来月から新米の月まで {h["months"]}か月。'
-               "上の数字は「新規で毎月この量まで増えても、新米まで在庫が足りる」上限の目安です。"
+    st.caption(f'いまの在庫 {_n(h["stock"])}kg（白米換算）／{nym}から{until}まで {h["months"]}か月。'
+               f"上の数字は「新規で毎月この量まで増えても、{until}まで在庫が足りる」上限の目安です。"
                "出荷待ちの注文や、新規契約の開始時期によって変わります。")
 
     # 安全のために、新米の前に「◯か月分」の余力を残す場合
-    ui.section("安全のために余力を残す場合",
-               "新米が入る直前に、○か月分の在庫を残したままにするには、いま在庫をいくら持ち、毎月いくらまで出荷すればよいか")
+    ui.section(f"安全のために余力を残す場合（{until}の時点で残す）",
+               f"{until}の時点で○か月分の在庫を残すには、いま在庫をいくら持ち、毎月いくらまで出荷すればよいか")
     buf_m = st.number_input("残しておく余力（か月分）", min_value=0.0, max_value=6.0, value=1.0, step=0.5,
-                            key="stk_hr_buf", help="新米の直前に、この月数ぶんの消費ができる在庫を残します。")
+                            key="stk_hr_buf", help=f"{until}の時点で、この月数ぶんの消費ができる在庫を残します。")
+    if buf_m > 0:
+        st.markdown(f"→ {until}に{buf_m:g}か月分を残すので、新米が遅れても"
+                    f"**{stock.month_end_text(h['harvest_ym'], buf_m)}ごろまで**もつ計算です。")
+    else:
+        st.markdown(f"→ 余力を残さないので、在庫は**{until}**でちょうど使い切る計算です。")
     n_m = h["months"]
     S = h["stock"]
     cols = st.columns(len(h["scen"]))
@@ -449,7 +457,7 @@ def _headroom_panel(m: dict) -> None:
             f'<div class="sub" style="margin-top:8px">🌾 <b>在庫でコントロール</b><br>{stock_line}</div>'
             f'<div class="sub" style="margin-top:8px">📦 <b>出荷でコントロール</b><br>{ship_line}</div></div>',
             unsafe_allow_html=True)
-    st.caption(f"計算：いまの在庫 {_n(S)}kg − 新米前に残す余力 − 今月の残りの消費 を、来月から新米の月までの{n_m}か月で割ると、"
+    st.caption(f"計算：いまの在庫 {_n(S)}kg − {until}に残す余力 − 今月の残りの消費 を、{nym}から{until}までの{n_m}か月で割ると、"
                "毎月出荷できる上限になります（白米換算）。")
 
     # 新規契約の試算
@@ -457,16 +465,16 @@ def _headroom_panel(m: dict) -> None:
     default_try = max(int(base["room"] // 5 * 5), 0)
     t1, t2 = st.columns([1, 2])
     trial = t1.number_input("新規で取る契約の量（毎月・kg）", min_value=0, value=default_try, step=10,
-                            key="stk_hr_trial", help="来月から毎月この量が出ていく前提で、新米までの在庫を試算します。")
+                            key="stk_hr_trial", help=f"{nym}から毎月この量が出ていく前提で、{until}の在庫を試算します。")
     for sc in h["scen"]:
         end = sc["end_stock"] - trial * h["months"]
         t2.markdown(
             f'<div class="sub" style="margin-top:6px"><b>{sc["label"].split("（")[0]}</b>：月{trial:,}kgを取ると、'
-            f'新米の前の在庫は約{_n(max(end, 0))}kg'
+            f'{until}の在庫は約{_n(max(end, 0))}kg'
             + ('（足ります）' if end >= 0 else f'<span style="color:#F5A9A9">、{_n(-end)}kg足りません</span>')
             + '</div>', unsafe_allow_html=True)
     sc = base
-    rows = [{"月": f'{int(r["ym"][5:])}月末', "毎月の消費kg": round(r["use"]),
+    rows = [{"月": stock.month_end_text(r["ym"]), "毎月の消費kg": round(r["use"]),
              "在庫(想定どおり)kg": round(r["stock"]),
              f"在庫(新規{trial:,}kg/月を取った場合)kg": round(r["stock"] - trial * (i + 1))}
             for i, r in enumerate(sc["rows"])]
@@ -1226,7 +1234,7 @@ def _settings(cfg: dict) -> None:
     myield = y1.number_input("精米の歩留まり（玄米→白米）", min_value=0.5, max_value=1.0,
                              value=float(cfg.get("milling_yield") or 0.9), step=0.01, format="%.2f",
                              help="玄米1kgから白米が何kgできるか。月の使える量を白米換算で出すのに使います。")
-    hmonth = y2.number_input("次の新米が入る月", min_value=1, max_value=12,
+    hmonth = y2.number_input("次の新米が入る月（この月の末まで今の在庫でまかなう）", min_value=1, max_value=12,
                              value=int(cfg.get("harvest_month") or 9), step=1,
                              help="この月までの月数で在庫を割って「1か月に使える量」を出します。")
     if st.button("設定を保存", type="primary", key="stk_set_save"):

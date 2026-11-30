@@ -478,7 +478,17 @@ def _prev_months(ym: str, n: int) -> list[str]:
 
 def _period_text(d: date) -> str:
     part = "上旬" if d.day <= 10 else "中旬" if d.day <= 20 else "下旬"
-    return f"{d.month}月{part}"
+    return f"{d.year}年{d.month}月{part}"
+
+
+def month_end_text(ym: str, plus: float = 0) -> str:
+    """'2027-09' → '2027年9月末'。plus か月先まで（0.5は半月）の言い方にもする。
+    画面の「新米まで」は、新米が入る月の末までの計算なので、必ず年と「末」を書く。"""
+    y, m = int(ym[:4]), int(ym[5:7])
+    whole = int(plus)
+    half = plus - whole >= 0.25
+    k = y * 12 + (m - 1) + whole + (1 if half else 0)
+    return f"{k // 12}年{k % 12 + 1}月{'中旬' if half else '末'}"
 
 
 # ---------------------------------------------------------------------------
@@ -1030,7 +1040,7 @@ def _alerts(*, cfg, now, total, has_base, has_counts, last_count, risk, run_out,
             "注文のとおり在庫から引いています（書類を発行すると、その書類で数えます）。")
     if plan and plan.get("surplus_w") is not None and plan["surplus_w"] > 0.15 * max(plan["start_w"], 1):
         add("warn", "在庫が余る見込み",
-            f"このペースだと次の新米までに白米換算で約{plan['surplus_w']:,.0f}kg余ります。"
+            f"このペースだと{month_end_text(plan['harvest_ym'])}の時点で白米換算で約{plan['surplus_w']:,.0f}kg余ります。"
             f"月{plan['target_w']:,.0f}kgを目安に売りたいところです。")
     if dup_n:
         add("info", "重複を除外", f"同じ伝票番号の注文{dup_n}件を、二重に数えないよう自動で除外しています。")
