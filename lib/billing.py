@@ -866,6 +866,12 @@ def sync_receipts() -> list[dict]:
     return out
 
 
+def _has_ledger(client: dict) -> bool:
+    """local_xlsx が実在するExcel台帳ファイルか（フォルダのパスや空欄は台帳ではない）。"""
+    x = (client.get("local_xlsx") or "").strip()
+    return bool(x) and Path(x).is_file()
+
+
 @_locked
 def sync_invoices() -> list[dict]:
     """【PC側】確定済み（送信・最終確定）だが未保存の請求書PDFを
@@ -883,7 +889,7 @@ def sync_invoices() -> list[dict]:
         if p.get("status") != "sent" or p.get("synced_to_folder"):
             continue
         client = get_client(p["client_id"]) or {}
-        if (client.get("local_xlsx") or "").strip():
+        if _has_ledger(client):
             continue
         folder = receipts_folder(client)
         if not folder:
@@ -908,12 +914,12 @@ def sync_local_xlsx() -> list[dict]:
         if p.get("status") != "sent" or p.get("synced_to_xlsx"):
             continue
         client = get_client(p["client_id"]) or {}
-        xlsx = client.get("local_xlsx")
         # local_xlsx にはExcel台帳のファイル、または領収書の保存先フォルダだけを
         # 設定している請求先がある。フォルダをExcelとして開こうとすると毎回失敗して
         # 同期が延々と再試行になるため、実ファイルのときだけ台帳追記を行う。
-        if not xlsx or not Path(xlsx).is_file():
-            continue  # ローカル台帳が無い請求先はPDFのみ（クラウド保管）
+        if not _has_ledger(client):
+            continue  # 台帳が無い請求先のPDFは sync_invoices() が保存する
+        xlsx = client["local_xlsx"].strip()
         from lib import granada_invoice as gi  # win32com（PC専用）
         info = gi.generate(p["target_ym"], p["qty"], xlsx_path=Path(xlsx),
                            out_dir=Path(xlsx).parent, doc_no=p["doc_number"])
