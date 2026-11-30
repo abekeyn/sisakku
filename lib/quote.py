@@ -222,14 +222,18 @@ def save_quote(quote: dict, pdf_bytes: bytes, filename: str) -> str:
     履歴とフォルダのPDFが増えていかないようにするため）。
     """
     quotes = get_quotes()
+    prev_path = ""     # 作り直しは、前にPCへ保存した自分のファイルを上書きできるようにする
     for old in [k for k, v in quotes.items() if v.get("doc_no") == quote["doc_no"]]:
-        quotes.pop(old)
+        gone = quotes.pop(old)
+        prev_path = gone.get("synced_path") or gone.get("prev_path") or prev_path
     qid = f"q{quote['doc_no']}"
     quotes[qid] = {**quote, "id": qid, "status": "draft",
                    "pdf_b64": base64.b64encode(pdf_bytes).decode("ascii"),
                    "filename": filename,
                    "created_at": datetime.now().isoformat(timespec="seconds"),
                    "synced_to_folder": False}
+    if prev_path:
+        quotes[qid]["prev_path"] = prev_path
     _save_quotes(quotes)
     commit_doc_no(quote["doc_no"])
     return qid
@@ -274,14 +278,21 @@ def sync_quotes() -> list[dict]:
     out = []
     quotes = get_quotes()
     changed = False
-    for qid, q in quotes.items():
+    for qid, q in sorted(quotes.items(), key=lambda kv: int(kv[1].get("doc_no") or 0)):
         if q.get("synced_to_folder"):
             continue
         folder = quote_folder(q.get("client_id", ""))
         if not folder:
             continue
+        data = base64.b64decode(q["pdf_b64"])
         path = folder / q["filename"]
-        path.write_bytes(base64.b64decode(q["pdf_b64"]))
+        # 同じ日・同じ宛先の別の見積や、中身の違う既存ファイルは上書きせず、見積番号を付けて残す
+        taken = {v.get("synced_path") for k, v in quotes.items() if k != qid and v.get("synced_to_folder")}
+        if str(path) in taken or (path.exists() and str(path) != q.get("prev_path")
+                                  and path.read_bytes() != data):
+            path = folder / f"{path.stem}_{q.get('doc_no')}.pdf"
+        path.write_bytes(data)
+        q["synced_path"] = str(path)
         q["synced_to_folder"] = True
         q["synced_at"] = datetime.now().isoformat(timespec="seconds")
         changed = True

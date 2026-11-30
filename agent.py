@@ -365,7 +365,8 @@ def _check_b2_pickup() -> bool:
 # 請求書・領収書・給与明細は、PDF入りの大きな設定（合計約5MB）に入っている。5分ごとに丸ごと読むと
 # Supabaseの転送量(egress)の無料枠(月5.5GB)を使い切るため、中身の指紋（数十バイト）が前回の同期後と
 # 変わったときだけ読みに行く。失敗したときは指紋を覚えず、30分後に再試行する。
-_SYNC_KEYS = ("billing_pending", "billing_receipts", "payroll_slips", "billing_clients", "payroll_folder")
+_SYNC_KEYS = ("billing_pending", "billing_receipts", "payroll_slips", "billing_clients", "payroll_folder",
+              "quotes", "quote_folder")
 _sync_seen: dict = {}   # 同期の名前 -> 前回の同期が終わったときの指紋
 _SYNC_RETRY_SEC = 1800
 
@@ -418,9 +419,10 @@ _receipt_next_check = 0.0  # 次に領収書同期を確認するUNIX時刻（�
 
 
 def _check_receipt_sync() -> None:
-    """クラウドで発行された請求書・領収書・給与明細PDFをローカルフォルダへ書き出す。
+    """クラウドで発行された請求書・領収書・給与明細・見積書PDFをローカルフォルダへ書き出す。
 
-    請求書・領収書は各請求先の発行書類/○○様/、給与明細は発行書類/給与明細/。
+    請求書・領収書は各請求先の発行書類/○○様/、給与明細は発行書類/給与明細/、
+    見積書は取引先のフォルダ（無ければ発行書類/見積書/）。
     DB側の synced_to_folder で冪等。5分ごとに指紋を確認し、変わったときだけ同期する。"""
     global _receipt_next_check
     import time as _t
@@ -453,6 +455,13 @@ def _check_receipt_sync() -> None:
     except Exception as e:  # noqa: BLE001
         failed = True
         print("給与明細フォルダ同期をスキップ（30分後に再試行）:", e, flush=True)
+    try:
+        from lib import quote
+        for s in quote.sync_quotes():
+            print("見積書をフォルダへ保存:", s.get("to"), s.get("path"), flush=True)
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print("見積書フォルダ同期をスキップ（30分後に再試行）:", e, flush=True)
     if failed:
         _receipt_next_check = _t.time() + _SYNC_RETRY_SEC
     else:
