@@ -1906,8 +1906,10 @@ def _receipt_button(key: str, p: dict) -> None:
         st.caption("再発行すると、書類番号はそのまま・システム上の記録とPCのファイルも同じものを更新します"
                    "（重複して増えません）。")
 
-    if st.button("📄 領収書を再発行" if issued else "📄 領収書を発行", key=f"recbtn_{key}",
-                 use_container_width=True):
+    if _amount_gate(f"recbtn_{key}", "📄 領収書を再発行" if issued else "📄 領収書を発行",
+                    [_diff_text("請求書の金額は", int(p["amount"]), int(r_amount))]
+                    if int(r_amount) != int(p["amount"]) else [],
+                    head="領収書の金額が、請求書と違います。", primary=False):
         def _issue_receipt(p=dict(p), key=key, client=dict(client), r_amount=int(r_amount),
                            payment_method=payment_method, payment_note=payment_note,
                            honorific=honorific, reissue=bool(issued)):
@@ -2120,6 +2122,43 @@ def _line_total(count: float, incl: int, excl: int | None) -> int:
     return round(count * incl)
 
 
+def _record_calc(p: dict) -> int:
+    """請求書の記録から、数量×単価の金額（複数品目は明細の合計）を計算し直す。"""
+    if p.get("items"):
+        return invoice_pdf.item_calc(p["items"])["total"]
+    return _line_total(float(p.get("qty") or 0), p.get("unit_price") or 0, p.get("unit_price_excl"))
+
+
+def _diff_text(what: str, calc: int, amount: int) -> str:
+    return f"{what} ¥{calc:,} → この金額 ¥{amount:,}（差 {amount - calc:+,}円）"
+
+
+def _amount_gate(key: str, label: str, diffs: list[str], *, head: str = "金額が、数量×単価の計算と違います。",
+                 primary: bool = True, disabled: bool = False) -> bool:
+    """金額が計算と違うときは、確認画面を出して「この金額で進める」を押すまで実行しない。
+    diffs が空なら、ふつうのボタン。戻り値が True のときに実行する。"""
+    ck = f"amtgate_{key}"
+    sig = tuple(diffs)
+    if not diffs or st.session_state.get(ck) != sig:      # 金額を直したら、確認はやり直し
+        if st.button(label, key=key, type="primary" if primary else "secondary",
+                     use_container_width=True, disabled=disabled):
+            if not diffs:
+                return True
+            st.session_state[ck] = sig
+            st.rerun()
+        return False
+    with st.container(border=True):
+        st.error(f"**{head}** よいか確かめてください。\n\n" + "\n".join(f"- {d}" for d in diffs))
+        c1, c2 = st.columns(2)
+        yes = c1.button("この金額で進める", key=f"{key}_amt_yes", use_container_width=True)
+        if c2.button("やめて直す", key=f"{key}_amt_no", type="primary", use_container_width=True):
+            st.session_state.pop(ck, None)
+            st.rerun()
+    if yes:
+        st.session_state.pop(ck, None)
+    return yes
+
+
 def _tax_split_caption(amount: int, count: float, incl: int, excl: int | None) -> None:
     rate = round(billing.TAX_RATE * 100)
     base = round((excl if excl else _to_excl(incl, rate)) * count)
@@ -2193,8 +2232,9 @@ def _regen_form(key: str, p: dict, allow_sent: bool = False) -> None:
                    "（発行日を変えて名前が変わるときは、旧ファイルを消します）。"
                    "すでにお客様へお渡し・送付済みの場合は、直したものをお渡しし直してください。"
                    "領収書も直すときは「領収書」から再発行します。")
-    if st.button("この内容で再発行する" if allow_sent else "この内容で作り直す", key=f"regen_{key}",
-                 use_container_width=True, disabled=ekg <= 0):
+    if _amount_gate(f"regen_{key}", "この内容で再発行する" if allow_sent else "この内容で作り直す",
+                    [_diff_text("数量×単価は", ecalc, int(eamount))] if ekg > 0 and int(eamount) != ecalc else [],
+                    primary=False, disabled=ekg <= 0):
         def _regen(key=key, p=dict(p), qty=ekg / e_unit_kg, price=eprice, edate=edate,
                    unit_kg=e_unit_kg, amount=eamount, allow_sent=allow_sent, excl=eprice_excl):
             r = billing.regenerate_pending(key, qty, price, issue_date=edate,
@@ -2253,6 +2293,10 @@ def _render_pending_card(key: str, p: dict) -> None:
 
         has_email = "@" in (p.get("email") or "")
         ck = f"confirm_{key}"
+        calc = _record_calc(p)
+        if abs(int(p["amount"]) - calc) > 1:
+            st.error("**金額が、数量×単価の計算と違います。** "
+                     + _diff_text("計算は", calc, int(p["amount"])) + "。確定する前に確かめてください。")
         if st.session_state.get(ck):
             if has_email:
                 st.markdown(f"**{p['email']} へ送信します。よろしいですか？**")
@@ -2391,7 +2435,7 @@ def _monthly_bulk_panel() -> None:
             continue
         if abs(kg - float(r["_kg0"])) > 1e-9 and amt == int(r["_auto0"]):
             amt = _auto(kg, base)
-        picked.append({"id": r["id"], "name": r["請求先"], "kg": kg, "amount": amt})
+        picked.append({"id": r["id"], "name": r["請求先"], "kg": kg, "amount": amt, "calc": _auto(kg, base)})
     amount_total = sum(x["amount"] for x in picked)
     u0, p0 = (bulk_unit, bulk_price) if mode == "一括指定" else (None, None)
     st.caption(
@@ -2412,7 +2456,10 @@ def _monthly_bulk_panel() -> None:
             st.warning(f"{n_mail}か所の請求先には、請求書をメールで送信します（取り消せません）。")
     label = (f"✅ {int(ym[5:])}月分の請求書を{len(picked)}件まとめて作成"
              + ("して確定" if confirm_now else "") + (f"（合計 ¥{amount_total:,}）" if picked else ""))
-    if st.button(label, type="primary", use_container_width=True, disabled=not picked, key=f"mb_go_{ym}"):
+    if _amount_gate(f"mb_go_{ym}", label,
+                    [_diff_text(f"{x['name']}：{x['kg']:g}kgの計算は", x["calc"], x["amount"])
+                     for x in picked if x["amount"] != x["calc"]],
+                    head="金額が、数量×単価の計算と違う請求先があります。", disabled=not picked):
         def _make_all(items=list(picked), ym=ym, issue=issue, confirm=confirm_now, u0=u0, p0=p0):
             made, fails, confirmed = [], [], 0
             for x in items:
@@ -2524,8 +2571,9 @@ def _billing_issue() -> None:
                     _tax_split_caption(int(man_amount), mkg / man_unit_kg, mprice, mprice_excl)
                 if mkg > 0 and man_amount != man_calc:
                     st.caption(f"自動計算では ¥{man_calc:,} ですが、¥{man_amount:,} で作成します。")
-                if st.button("作成する", type="primary", use_container_width=True,
-                            disabled=mkg <= 0, key="man_create"):
+                if _amount_gate("man_create", "作成する",
+                                [_diff_text("数量×単価は", man_calc, int(man_amount))]
+                                if mkg > 0 and int(man_amount) != man_calc else [], disabled=mkg <= 0):
                     def _create(mcid=mcid, mdate=mdate, qty=mkg / man_unit_kg, price=mprice,
                                 unit_kg=man_unit_kg, amount=man_amount, excl=mprice_excl):
                         r = billing.prepare_manual(mcid, mdate, qty, price, unit_kg=unit_kg,
@@ -2706,12 +2754,20 @@ def _bulk_confirm_bar(scope: str, button_label: str, heading: str, items: list) 
         ed = st.data_editor(
             pd.DataFrame([{"確定する": True, "請求先": billing.short_name(p["client_name"]), "発行日": p["issue_date"],
                            "書類番号": p["doc_number"], "金額": f"¥{int(p['amount']):,}",
+                           "計算との差": (f"{int(p['amount']) - _record_calc(p):+,}円"
+                                     if abs(int(p["amount"]) - _record_calc(p)) > 1 else "なし"),
                            "送信": ("メール送信 " + p["email"]) if "@" in (p.get("email") or "") else "メールなし（確定のみ）"}
                           for k, p in targets]),
             use_container_width=True, hide_index=True,
-            disabled=["請求先", "発行日", "書類番号", "金額", "送信"],
+            disabled=["請求先", "発行日", "書類番号", "金額", "計算との差", "送信"],
             key=f"bulk_ed_{scope}_{abs(hash(tuple(sorted(snap))))}")
         picked = [t for t, on in zip(targets, list(ed["確定する"])) if on]
+        odd = [f"{billing.short_name(p['client_name'])} {p['doc_number']}："
+               + _diff_text("計算は", _record_calc(p), int(p["amount"]))
+               for _, p in picked if abs(int(p["amount"]) - _record_calc(p)) > 1]
+        if odd:
+            st.error("**金額が計算と違う請求書があります。** 確定しないものはチェックを外してください。\n\n"
+                     + "\n".join(f"- {t}" for t in odd))
         total = sum(int(p["amount"]) for _, p in picked)
         n_mail = sum(1 for _, p in picked if "@" in (p.get("email") or ""))
         st.markdown(f"確定する請求書 **{len(picked)}件**　合計 **¥{total:,}**")
