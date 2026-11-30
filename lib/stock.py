@@ -171,6 +171,26 @@ def _invoice_kg(p: dict, pendings: dict) -> float:
     return max(kg - done, 0.0)
 
 
+def link_named_plans(plans: dict, clients: list) -> dict:
+    """名前だけで入れた月の使用量（キーが "name:郡山温泉"）は、同じ名前が請求先マスタに登録されたら
+    その請求先に付け替える。付け替えないと、計画の行（使用0kg）と実績の行に分かれて、
+    出荷が計上されていないように見える。請求先に計画が入っていれば、そちらを優先する。"""
+    def norm(s: str) -> str:
+        return re.sub(r"\s+", "", s or "").rstrip("様")
+
+    ids = {norm(c.get("name") or ""): c["id"] for c in clients}
+    out = {k: v for k, v in plans.items() if not k.startswith("name:")}
+    for k, v in plans.items():
+        if not k.startswith("name:"):
+            continue
+        cid = ids.get(norm(k[5:]))
+        if cid is None:
+            out[k] = v
+        elif _f(out.get(cid)) <= 0:
+            out[cid] = v
+    return out
+
+
 def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
     """出庫行（在庫から出たもの）と確保行（未出荷の注文）を作る。
 
@@ -484,6 +504,7 @@ def build(fy: int | None = None, *, start: date | None = None, end: date | None 
         from . import billing
         receipts = db.get_setting(billing.RECEIPTS_KEY) or {}
 
+    cfg["client_monthly_kg"] = link_named_plans(cfg.get("client_monthly_kg") or {}, clients)
     all_out, reserved = build_movements(orders, pendings, clients, cfg, flags, receipts)
     # 別管理にした品種（例：天のつぶ）は、在庫タブの数字（在庫・出庫・予測）に入れない
     all_out = [r for r in all_out if visible_variety(r["variety"], cfg)]

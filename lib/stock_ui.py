@@ -571,7 +571,7 @@ def _client_plan_editor(m: dict, cfg: dict) -> None:
                "このままだとどれくらい余るかを見られます。")
     # 「有効」は月末の自動作成の対象かどうかだけを表す（手入力で請求する卸先は無効のことが多い）ので、ここでは全員出す
     clients = list(billing.get_clients())
-    plans = cfg.get("client_monthly_kg") or {}
+    plans = stock.link_named_plans(cfg.get("client_monthly_kg") or {}, clients)
     usage = {d["id"]: d for d in m["client_usage"]["rows"]}
     ver = st.session_state.setdefault("stk_cl_ver", 0)
     if st.button("空欄を直近3か月の平均で埋める", key=f"stk_cl_fill_{ver}"):
