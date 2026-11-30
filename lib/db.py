@@ -367,7 +367,102 @@ def list_setting_keys(prefix: str) -> list[str]:
     return [r[0] for r in rows]
 
 
+# ---------------------------------------------------------------------------
+# 請求書・領収書のPDFは、1件ずつ別の行に持つ
+# ---------------------------------------------------------------------------
+# 以前は全件のPDFを記録と一緒に1つの値へ入れていたため、1件の確定でも数MBを読み書きしていた。
+# ・行の名前はPDFの中身の指紋。一度書いた行は上書きも削除もしない
+#   （古い控えを持ったままの画面が記録を書き戻しても、PDFが消えることはない）。
+# ・PDFを書き終えて読み返してから、記録を保存する（PDFの無い記録はできない）。
+_SPLIT_PDF_KEYS = frozenset({"billing_pending", "billing_receipts"})
+_DOC_PREFIX = "docpdf:"
+_DOCS: dict = {}            # 行の名前 -> PDF(base64)。中身は変わらないので使い回す
+_DOCS_MAX = 300
+
+
+def doc_ref(b64: str) -> str:
+    return _DOC_PREFIX + hashlib.sha256(b64.encode("ascii")).hexdigest()
+
+
+def _remember_doc(ref: str, b64: str) -> None:
+    with _CLOCK:
+        while len(_DOCS) >= _DOCS_MAX:
+            _DOCS.pop(next(iter(_DOCS)))
+        _DOCS[ref] = b64
+
+
+def _read_docs(refs: list) -> dict:
+    with get_engine().connect() as c:
+        rows = c.execute(select(settings.c.key, settings.c.value).where(settings.c.key.in_(refs))).all()
+    return {r[0]: json.loads(r[1]) for r in rows}
+
+
+def put_docs(b64s) -> None:
+    """PDF(base64)をまとめて保存する。同じ中身が保存済みなら何もしない。"""
+    docs = {doc_ref(b): b for b in b64s}
+    if not docs:
+        return
+    with get_engine().connect() as c:
+        have = {r[0] for r in c.execute(select(settings.c.key).where(settings.c.key.in_(list(docs)))).all()}
+    new = [ref for ref in docs if ref not in have]
+    if not new:
+        return
+    try:
+        with get_engine().begin() as c:
+            for ref in new:
+                c.execute(insert(settings).values(key=ref, value=json.dumps(docs[ref])))
+    except Exception:  # noqa: BLE001  同じPDFを別の場所が同時に書いた場合は、下の読み返しで確かめる
+        pass
+    back = _read_docs(new)
+    if any(back.get(ref) != docs[ref] for ref in new):
+        raise RuntimeError("PDFを保存できませんでした。記録は変更していません。もう一度お試しください。")
+    for ref in new:
+        _remember_doc(ref, docs[ref])
+
+
+def get_docs(refs) -> dict:
+    """保存したPDFをまとめて読む（画面に何件も出すときに、1回の問い合わせで済ませる）。"""
+    out, missing = {}, []
+    with _CLOCK:
+        for ref in dict.fromkeys(refs):
+            if ref in _DOCS:
+                out[ref] = _DOCS[ref]
+            else:
+                missing.append(ref)
+    if missing:
+        for ref, b64 in _read_docs(missing).items():
+            _remember_doc(ref, b64)
+            out[ref] = b64
+    return out
+
+
+def get_doc(ref: str) -> str:
+    got = get_docs([ref])
+    if ref not in got:
+        raise KeyError(f"保存されているはずのPDFが見つかりません: {ref}")
+    return got[ref]
+
+
+def _split_docs(records: dict) -> dict:
+    """記録の中のPDFを別の行へ移した写しを返す（渡された辞書は変えない）。"""
+    inline = [r["pdf_b64"] for r in records.values() if isinstance(r, dict) and r.get("pdf_b64")]
+    if not inline:
+        return records
+    put_docs(inline)
+    out = {}
+    for k, r in records.items():
+        if isinstance(r, dict) and r.get("pdf_b64"):
+            slim = {x: y for x, y in r.items() if x != "pdf_b64"}
+            slim["pdf_ref"] = doc_ref(r["pdf_b64"])
+            out[k] = slim
+        else:
+            out[k] = r
+    return out
+
+
 def set_setting(key: str, value) -> None:
+    if key in _SPLIT_PDF_KEYS and isinstance(value, dict):
+        value = _split_docs(value)
     payload = json.dumps(value, ensure_ascii=False)
     with get_engine().begin() as c:
         exists = c.execute(select(settings.c.key).where(settings.c.key == key)).first()

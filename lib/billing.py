@@ -356,6 +356,16 @@ def build_invoice_xlsx(client: dict, target_ym: str, qty: float, doc_no: int,
     return {"issue_date": issue.isoformat(), "sheet": ws.title}
 
 
+def pdf_of(rec: dict) -> str:
+    """請求書・領収書の記録のPDF（base64）。PDFは記録とは別の行にある。"""
+    return rec.get("pdf_b64") or db.get_doc(rec["pdf_ref"])
+
+
+def preload_pdfs(records) -> None:
+    """これから表示する記録のPDFを、まとめて読んでおく。"""
+    db.get_docs([r["pdf_ref"] for r in records if r.get("pdf_ref") and not r.get("pdf_b64")])
+
+
 # ===== 承認フロー =================================================================
 def get_pendings() -> dict:
     return db.get_setting(PENDING_KEY) or {}
@@ -667,7 +677,7 @@ def send_pending(pending_key: str) -> dict:
     y, m = int(p["target_ym"][:4]), p["month"]
     subject = client["subject_tmpl"].format(year=y, month=m)
     body = client["body_tmpl"].format(year=y, month=m)
-    ok, msg = _smtp_send(subject, body, base64.b64decode(p["pdf_b64"]),
+    ok, msg = _smtp_send(subject, body, base64.b64decode(pdf_of(p)),
                          p["pdf_name"], to_addr=p["email"])
     if not ok:
         _ntfy("Invoice: SEND FAILED",
@@ -870,7 +880,7 @@ def _write_synced(key: str, rec: dict, records: dict, suffix: str, folder: Path)
     path = folder / f"{d}_{_folder_label(folder)}_{suffix}.pdf"
     if str(path) in owners:
         path = folder / f"{d}_{_folder_label(folder)}_{suffix}_{rec['doc_number']}.pdf"
-    path.write_bytes(base64.b64decode(rec["pdf_b64"]))
+    path.write_bytes(base64.b64decode(pdf_of(rec)))
     prev = rec.pop("prev_path", "") or ""
     if prev and prev != str(path) and prev not in owners:
         try:

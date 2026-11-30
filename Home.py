@@ -1857,17 +1857,19 @@ def _receipt_button(key: str, p: dict) -> None:
 
     client = billing.get_client(p["client_id"]) or {}
     issued = billing.receipts_for(key, p)
+    billing.preload_pdfs(r for _, r in issued)
     for rid, r in issued:
         with st.container(border=True):
             st.markdown(f"**発行済みの領収書**　番号 {r['doc_number']}　¥{int(r['amount']):,}　"
                         f"{_PM_LABEL.get(r.get('payment_method'), '')}　（{r.get('created_at', '')[:10]} 発行）")
             st.caption("PCへ保存済み：" + (r.get("synced_path") or "まだ保存されていません"))
-            st.download_button("↓ 領収書PDFをダウンロード / 印刷", base64.b64decode(r["pdf_b64"]),
+            r_pdf = billing.pdf_of(r)
+            st.download_button("↓ 領収書PDFをダウンロード / 印刷", base64.b64decode(r_pdf),
                                file_name=r.get("filename") or "receipt.pdf", mime="application/pdf",
                                key=f"rdl_{key}_{rid}", use_container_width=True)
-            _print_pdf_button(base64.b64decode(r["pdf_b64"]), f"r_{key}_{rid}")
+            _print_pdf_button(base64.b64decode(r_pdf), f"r_{key}_{rid}")
             if st.toggle("プレビューを表示", key=f"rpv_{key}_{rid}"):
-                _pdf_preview(r["pdf_b64"])
+                _pdf_preview(r_pdf)
 
     st.markdown("**領収書を再発行**（金額・入金方法を直す）" if issued else "**領収書を発行**")
     r_amount = st.number_input(
@@ -2231,12 +2233,13 @@ def _render_pending_card(key: str, p: dict) -> None:
                            "kg": r["kg"], "伝票番号": r["denpyo"]}
                           for r in p["rows"]],
                          use_container_width=True, hide_index=True)
-        pdf = base64.b64decode(p["pdf_b64"])
+        p_pdf = billing.pdf_of(p)
+        pdf = base64.b64decode(p_pdf)
         st.download_button("📄 請求書PDFを開く / 保存", pdf, file_name=p["pdf_name"],
                            mime="application/pdf", key=f"dl_{key}",
                            use_container_width=True)
         _print_pdf_button(pdf, f"i_{key}")
-        _pdf_preview(p["pdf_b64"])
+        _pdf_preview(p_pdf)
 
         with st.expander("📦 納品書を作る（請求書と同じ内容）"):
             _delivery_note_button(key, p)
@@ -2544,19 +2547,24 @@ def _render_history_item(key: str, p: dict) -> None:
     saved = "PC保存済み" if p.get("synced_path") else ("台帳連携" if p.get("synced_to_xlsx") else "システム保管")
     title = (f"{sd.year}/{sd.month}/{sd.day}発行　¥{p['amount']:,}　書類番号 {p['doc_number']}"
              f"　{'領収書あり' if n_rec else ''}")
-    with st.expander(title):
+    # 閉じている件の中身は作らない（件数ぶんのPDFを毎回読み込まないように）
+    exp = st.expander(title, key=f"hist_{key}", on_change="rerun")
+    if not exp.open:
+        return
+    with exp:
         st.caption(f"確定 {p.get('sent_at', '')}　／　宛先 {p.get('email', '-')}　／　{saved}"
                    + (f"　／　{p['synced_path']}" if p.get("synced_path") else ""))
         modes = ["請求書", "納品書", "領収書"] + (["修正して再発行"] if p.get("source") == "manual" else [])
         mode = st.segmented_control("操作", modes, default="請求書", key=f"hv_{key}",
                                     label_visibility="collapsed") or "請求書"
         if mode == "請求書":
-            st.download_button("↓ 請求書PDFをダウンロード / 印刷", base64.b64decode(p["pdf_b64"]),
+            h_pdf = billing.pdf_of(p)
+            st.download_button("↓ 請求書PDFをダウンロード / 印刷", base64.b64decode(h_pdf),
                                file_name=p["pdf_name"], mime="application/pdf", key=f"hdl_{key}",
                                use_container_width=True)
-            _print_pdf_button(base64.b64decode(p["pdf_b64"]), f"h_{key}")
+            _print_pdf_button(base64.b64decode(h_pdf), f"h_{key}")
             if st.toggle("プレビューを表示", key=f"hpv_{key}"):
-                _pdf_preview(p["pdf_b64"])
+                _pdf_preview(h_pdf)
         elif mode == "納品書":
             _delivery_note_button(key, p)
         elif mode == "領収書":
@@ -2641,6 +2649,7 @@ def _billing_browser() -> None:
             st.info("この請求先の未確定の請求書はありません。")
         shown_open = _month_filter(d["open"], f"bill_ym_{cid}")
         _bulk_confirm_bar(cid, d["name"], shown_open)
+        billing.preload_pdfs(p for _, p in shown_open)
         for k, p in shown_open:
             _render_pending_card(k, p)
     else:
