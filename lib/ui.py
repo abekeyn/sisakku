@@ -242,7 +242,7 @@ def inject_css() -> None:
             padding: 0 0 .3rem;
         }}
         .brand-bar img {{
-            height: clamp(56px, 15vw, 92px);
+            height: clamp(52px, 12vw, 80px);
             filter: brightness(0) invert(1) drop-shadow(0 0 10px rgba(201,162,75,.35));
             opacity:.95;
         }}
@@ -734,7 +734,7 @@ def _login_css() -> str:
 
         .login-brand { text-align:center; }
         .login-brand img {
-            height: clamp(150px, 34vw, 200px); width:auto;
+            height: clamp(112px, 26vw, 150px); width:auto;
             filter: brightness(0) invert(1) drop-shadow(0 0 18px rgba(201,162,75,.45));
             opacity: .96;
         }
@@ -878,7 +878,7 @@ def _login_transition() -> None:
             opacity: 1; visibility: visible; transition: none;
         }
         #login-ov img {
-            height: 104px;
+            height: 78px;
             filter: brightness(0) invert(1) drop-shadow(0 0 18px rgba(201,162,75,.45));
             animation: lovP 1.5s ease-in-out infinite;
         }
@@ -1177,7 +1177,7 @@ _BOOT_TEMPLATE = """
         }
         @keyframes bootFade { to { opacity: 0; visibility: hidden; } }
         .boot img {
-            height: 104px;
+            height: 78px;
             filter: brightness(0) invert(1) drop-shadow(0 0 18px rgba(201,162,75,.45));
             animation: bootPulse 1.5s ease-in-out infinite;
         }
