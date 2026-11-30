@@ -2618,6 +2618,11 @@ def _billing_browser() -> None:
         name = billing.short_name((masters.get(c) or {}).get("name") or by_client[c]["name"])
         return name + (f"（未確定{n}）" if n else "")
 
+    all_open = [t for c in ids for t in by_client[c]["open"]]
+    all_total = sum(int(p["amount"]) for _, p in all_open)
+    _bulk_confirm_bar("all", f"✅ 全請求先の未確定{len(all_open)}件をすべて確定（¥{all_total:,}）",
+                      "全請求先の未確定の請求書", all_open)
+
     cid = st.segmented_control("請求先", ids, format_func=_cl_label, key="bill_client",
                                selection_mode="single") or ids[0]
     d = by_client[cid]
@@ -2648,7 +2653,10 @@ def _billing_browser() -> None:
         if not d["open"]:
             st.info("この請求先の未確定の請求書はありません。")
         shown_open = _month_filter(d["open"], f"bill_ym_{cid}")
-        _bulk_confirm_bar(cid, d["name"], shown_open)
+        if shown_open:
+            _bulk_confirm_bar(cid, f"✅ {d['name']}の未確定{len(shown_open)}件をまとめて確定"
+                                   f"（¥{sum(int(p['amount']) for _, p in shown_open):,}）",
+                              f"{d['name']}の未確定の請求書", shown_open)
         billing.preload_pdfs(p for _, p in shown_open)
         for k, p in shown_open:
             _render_pending_card(k, p)
@@ -2662,53 +2670,74 @@ def _billing_browser() -> None:
             _render_history_item(k, p)
 
 
-def _bulk_confirm_bar(cid: str, name: str, items: list) -> None:
-    """この請求先の未確定の請求書を、まとめて最終確定する（表示中の月の分）。
+def _bulk_confirm_bar(scope: str, button_label: str, heading: str, items: list) -> None:
+    """未確定の請求書をまとめて最終確定する（scope＝請求先ID、全請求先は "all"）。
 
-    メール宛先のある請求書はそのまま送信されるので、確認の段階で件数・金額・送信の有無を見せる。
+    メール宛先のある請求書はそのまま送信されるので、確認の段階で1件ずつ一覧にし、外せるようにする。
     宛先の無い請求先（手渡し・郵送）はメールなしで確定し、発行書類フォルダへ保存する。
     """
-    if len(items) < 1:
+    ck = f"bulk_confirm_{scope}"
+    if not items:
+        st.session_state.pop(ck, None)
         return
-    ck = f"bulk_confirm_{cid}"
-    total = sum(int(p["amount"]) for _, p in items)
-    n_mail = sum(1 for _, p in items if "@" in (p.get("email") or ""))
-    if not st.session_state.get(ck):
-        if st.button(f"✅ {name}の未確定{len(items)}件をまとめて確定（¥{total:,}）", key=f"bulk_{cid}",
-                     use_container_width=True,
-                     help="下の請求書を1件ずつ開かずに、全部いっぺんに最終確定します（確認画面が出ます）。"):
-            st.session_state[ck] = True
+
+    def _sig(p: dict) -> tuple:
+        return (int(p["amount"]), p["doc_number"], p.get("email") or "")
+
+    snap = st.session_state.get(ck)
+    if not snap:
+        if st.button(button_label, key=f"bulk_{scope}", use_container_width=True,
+                     help="下の請求書を1件ずつ開かずに、いっぺんに最終確定します（確認画面が出ます）。"):
+            st.session_state[ck] = {k: _sig(p) for k, p in items}
             st.rerun()
         return
+    # 確認画面を開いた時点の請求書だけを対象にする（開いた後に増えた・変わった分を、見ないまま送らない）
+    targets = [(k, p) for k, p in items if snap.get(k) == _sig(p)]
     with st.container(border=True):
-        st.markdown(f"**{name}の未確定の請求書 {len(items)}件（合計 ¥{total:,}）を最終確定します。よろしいですか？**")
-        st.dataframe([{"発行日": p["issue_date"], "書類番号": p["doc_number"], "数量": f"{p['total_kg']:g}kg",
-                       "金額": f"¥{int(p['amount']):,}",
-                       "送信": ("メール送信 " + p["email"]) if "@" in (p.get("email") or "") else "メールなし（確定のみ）"}
-                      for _, p in items], use_container_width=True, hide_index=True)
+        st.markdown(f"**{heading}を最終確定します。内容を確かめてください。**")
+        if len(items) > len(targets):
+            st.info(f"この確認画面を開いた後に増えた・内容が変わった請求書 {len(items) - len(targets)}件は"
+                    "含めていません（「やめる」を押して開き直すと含まれます）。")
+        ed = st.data_editor(
+            pd.DataFrame([{"確定する": True, "請求先": billing.short_name(p["client_name"]), "発行日": p["issue_date"],
+                           "書類番号": p["doc_number"], "金額": f"¥{int(p['amount']):,}",
+                           "送信": ("メール送信 " + p["email"]) if "@" in (p.get("email") or "") else "メールなし（確定のみ）"}
+                          for k, p in targets]),
+            use_container_width=True, hide_index=True,
+            disabled=["請求先", "発行日", "書類番号", "金額", "送信"],
+            key=f"bulk_ed_{scope}_{abs(hash(tuple(sorted(snap))))}")
+        picked = [t for t, on in zip(targets, list(ed["確定する"])) if on]
+        total = sum(int(p["amount"]) for _, p in picked)
+        n_mail = sum(1 for _, p in picked if "@" in (p.get("email") or ""))
+        st.markdown(f"確定する請求書 **{len(picked)}件**　合計 **¥{total:,}**")
         if n_mail:
-            st.warning(f"{n_mail}件は宛先のメールアドレスへ請求書を送信します（送信後は取り消せません）。")
+            st.warning(f"{n_mail}件は宛先のメールアドレスへ請求書を送信します（送信後は取り消せません）。"
+                       "送らないものはチェックを外してください。")
         b1, b2 = st.columns(2)
-        if b1.button("✅ はい、すべて確定する", type="primary", key=f"bulk_yes_{cid}", use_container_width=True):
+        if b1.button(f"✅ はい、{len(picked)}件を確定する", type="primary", key=f"bulk_yes_{scope}",
+                     use_container_width=True, disabled=not picked):
             st.session_state.pop(ck, None)
 
-            def _bulk(items=[(k, dict(p)) for k, p in items]):
+            def _bulk(items=[(k, dict(p)) for k, p in picked]):
                 done, fails = 0, []
                 for k, p in items:
-                    has_email = "@" in (p.get("email") or "")
-                    r = billing.send_pending(k) if has_email else billing.confirm_pending(k)
+                    try:
+                        has_email = "@" in (p.get("email") or "")
+                        r = billing.send_pending(k) if has_email else billing.confirm_pending(k)
+                    except Exception as e:  # noqa: BLE001  1件の失敗で残りを止めない
+                        r = {"ok": False, "msg": f"{type(e).__name__}: {e}"}
                     if r.get("ok"):
                         done += 1
                     else:
-                        fails.append(f"{p['issue_date']}（書類番号{p['doc_number']}）：{r.get('msg')}")
+                        fails.append(f"{p['client_name']}（書類番号{p['doc_number']}）：{r.get('msg')}")
                 if done:
                     billing.sync_invoices()   # PCならこの場で発行書類フォルダへ保存
                 msg = f"{done}件を確定しました。確定済みは「確定済み（履歴）」から開けます。"
                 if fails:
                     msg += " 確定できなかった分：" + " / ".join(fails)
-                return (not fails or done > 0), msg
-            _run_bg(f"{name}の請求書{len(items)}件を確定", _bulk, lock_name="billing")
-        if b2.button("やめる", key=f"bulk_no_{cid}", use_container_width=True):
+                return not fails, msg
+            _run_bg(f"請求書{len(picked)}件をまとめて確定", _bulk, lock_name="billing")
+        if b2.button("やめる", key=f"bulk_no_{scope}", use_container_width=True):
             st.session_state.pop(ck, None)
             st.rerun()
 
