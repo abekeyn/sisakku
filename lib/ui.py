@@ -16,7 +16,7 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from . import config
+from . import config, db
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -171,17 +171,6 @@ def inject_css() -> None:
         }}
         [data-testid="stSidebarCollapseButton"] button *, [data-testid="stExpandSidebarButton"] * {{
             color: var(--gold-l) !important;
-        }}
-        .st-key-sidenav {{ gap:2px !important; }}
-        .st-key-sidenav .stButton > button {{
-            width:100%; justify-content:flex-start; min-height:2.5rem; padding:.35rem .9rem;
-            background:transparent; border:0; border-left:3px solid transparent;
-            letter-spacing:.12em;
-        }}
-        .st-key-sidenav .stButton > button > div {{ justify-content:flex-start; }}
-        .st-key-sidenav .stButton > button[kind="primary"] {{
-            background: rgba(201,162,75,.2) !important; color: var(--gold-l) !important;
-            border-left:3px solid var(--gold) !important; box-shadow:none;
         }}
 
         .block-container, [data-testid="stMainBlockContainer"] {{
@@ -974,15 +963,145 @@ def _close_menu_on_phone(seq: int) -> None:
     )
 
 
+_NAV_ORDER_KEY = "nav_order"     # 並べ替えたメニューの順番（PC・スマホで共通）
+
+_NAV_CSS = """
+.nav { display:flex; flex-direction:column; gap:2px; }
+.item {
+    display:block; width:100%; text-align:left; cursor:pointer; min-height:2.5rem; padding:.35rem .9rem;
+    font:inherit; font-weight:500; font-size:1rem; letter-spacing:.12em; color:var(--txt);
+    background:transparent; border:0; border-left:3px solid transparent; border-radius:0;
+    user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; touch-action:pan-y;
+}
+.item:hover { background:rgba(201,162,75,.12); }
+.item.on { background:rgba(201,162,75,.2); color:var(--gold-l); border-left-color:var(--gold); }
+.item.drag { cursor:grabbing; background:rgba(201,162,75,.35); border-left-color:var(--gold-l);
+             box-shadow:0 4px 14px rgba(0,0,0,.45); }
+.hint { margin-top:.9rem; padding:0 .9rem; font-size:.74rem; line-height:1.5; opacity:.55; color:var(--txt); }
+"""
+
+# マウスはそのままドラッグ、スマホは長押ししてから動かす（すぐ動かすと画面のスクロールと区別できない）。
+_NAV_JS = """
+export default function (component) {
+  const { data, parentElement, setTriggerValue } = component;
+  const root = parentElement.querySelector('.nav');
+  root.innerHTML = '';
+  let press = null, suppressClick = false;
+
+  const names = () => Array.from(root.children).map(e => e.dataset.name);
+
+  function begin() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press.dragging = true;
+    press.el.classList.add('drag');
+  }
+  function move(e) {
+    if (!press || e.pointerId !== press.id) return;
+    const far = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+    if (!press.dragging) {
+      if (press.touch) { if (far > 10) cancel(); return; }
+      if (far < 6) return;
+      begin();
+    }
+    // 掴んだ項目は動かさず、ポインタが越えた隣の項目を反対側へ移す
+    const el = press.el;
+    let prev = el.previousElementSibling, next = el.nextElementSibling;
+    const mid = x => { const r = x.getBoundingClientRect(); return r.top + r.height / 2; };
+    while (prev && e.clientY < mid(prev)) {
+      root.insertBefore(prev, el.nextElementSibling);
+      prev = el.previousElementSibling;
+    }
+    while (next && e.clientY > mid(next)) {
+      root.insertBefore(next, el);
+      next = el.nextElementSibling;
+    }
+  }
+  function stopListening() {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', cancel);
+    window.removeEventListener('touchmove', holdScroll);
+  }
+  function holdScroll(e) { if (press && press.dragging) e.preventDefault(); }
+  function cancel() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press.el.classList.remove('drag');
+    press = null;
+    stopListening();
+  }
+  function up(e) {
+    if (!press || e.pointerId !== press.id) return;
+    const dragged = press.dragging, before = press.before;
+    cancel();
+    if (!dragged) return;
+    suppressClick = true;                       // 並べ替えの指を離したのは「選択」にしない
+    setTimeout(() => { suppressClick = false; }, 50);
+    const after = names();
+    if (after.join('|') !== before) setTriggerValue('order', after);
+  }
+
+  for (const name of data.items) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'item' + (name === data.current ? ' on' : '');
+    b.dataset.name = name;
+    b.textContent = name;
+    b.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      cancel();
+      press = { el: b, id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false,
+                touch: e.pointerType === 'touch', before: names().join('|') };
+      if (press.touch) press.timer = setTimeout(begin, 350);
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', cancel);
+      window.addEventListener('touchmove', holdScroll, { passive: false });
+    });
+    b.addEventListener('contextmenu', e => e.preventDefault());
+    b.addEventListener('click', () => { if (!suppressClick) setTriggerValue('go', name); });
+    root.appendChild(b);
+  }
+  return () => cancel();
+}
+"""
+
+_nav_component = st.components.v2.component(
+    "abe_side_menu",
+    html='<div class="nav"></div><div class="hint">ドラッグで並べ替え<br>（スマホは長押し）</div>',
+    css=_NAV_CSS, js=_NAV_JS,
+)
+
+
+def nav_order() -> list[str]:
+    """メニューの表示順。保存した順に並べ、あとから増えた項目は末尾に足す。"""
+    saved = db.get_setting(_NAV_ORDER_KEY)
+    saved = saved if isinstance(saved, list) else []
+    order = list(dict.fromkeys(v for v in saved if v in VIEWS))
+    return order + [v for v in VIEWS if v not in order]
+
+
+def _on_nav_go() -> None:
+    v = st.session_state["navmenu"].go
+    if v in VIEWS:
+        _set_nav(v)
+
+
+def _on_nav_order() -> None:
+    order = st.session_state["navmenu"].order
+    if order and sorted(order) == sorted(VIEWS):
+        db.set_setting(_NAV_ORDER_KEY, list(order))
+
+
 def render_nav() -> str:
-    """左の縦メニュー（折りたたみ可）。選択中のビュー名を返す。"""
+    """左の縦メニュー（折りたたみ可・ドラッグで並べ替え）。選択中のビュー名を返す。"""
     cur = st.session_state.get("nav")
     if cur not in VIEWS:
         cur = st.session_state["nav"] = VIEWS[0]
-    with st.sidebar.container(key="sidenav"):
-        for v in VIEWS:
-            st.button(v, key=f"nav_{v}", width="stretch", on_click=_set_nav, args=(v,),
-                      type="primary" if v == cur else "secondary")
+    with st.sidebar:
+        _nav_component(key="navmenu", data={"items": nav_order(), "current": cur},
+                       on_go_change=_on_nav_go, on_order_change=_on_nav_order)
     seq = st.session_state.pop("_nav_close", None)
     if seq:
         with st.sidebar:
