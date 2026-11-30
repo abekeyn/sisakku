@@ -2547,8 +2547,11 @@ def _render_history_item(key: str, p: dict) -> None:
     sd = date.fromisoformat(p["issue_date"])
     n_rec = len(billing.receipts_for(key, p))
     saved = "PC保存済み" if p.get("synced_path") else ("台帳連携" if p.get("synced_to_xlsx") else "システム保管")
-    title = (f"{sd.year}/{sd.month}/{sd.day}発行　¥{p['amount']:,}　書類番号 {p['doc_number']}"
-             f"　{'領収書あり' if n_rec else ''}")
+    kg = float(p.get("total_kg") or 0)
+    kg_text = f"　{round(kg, 1):g}kg" if kg > 0 else ""
+    month_all = f"　{int(p['target_ym'][5:])}月まとめ" if p.get("monthly") and p.get("target_ym") else ""
+    title = (f"{sd.year}/{sd.month}/{sd.day}発行{kg_text}　¥{p['amount']:,}　書類番号 {p['doc_number']}"
+             f"{month_all}　{'領収書あり' if n_rec else ''}")
     # 閉じている件の中身は作らない（件数ぶんのPDFを毎回読み込まないように）
     exp = st.expander(title, key=f"hist_{key}", on_change="rerun")
     if not exp.open:
