@@ -154,6 +154,13 @@ def delete_client(client_id: str) -> None:
 
 
 # ===== 集計 =======================================================================
+def _price_per_5kg(client: dict) -> float:
+    """請求先マスタの単価は「単位kg（unit_kg）あたり」。自動作成の帳票は5kg単位なので換算する。"""
+    price = client.get("price_per_5kg", 4000)
+    unit = float(client.get("unit_kg") or UNIT_KG) or UNIT_KG
+    return price if abs(unit - UNIT_KG) < 1e-9 else price * UNIT_KG / unit
+
+
 def _shipped_rows(ym: str) -> list[dict]:
     """ym（'YYYY-MM'）に出荷確定した注文。ヤマトの取込と二重になる行は除く（logic.history_duplicates）。"""
     like = ym.replace("-", "/")
@@ -180,7 +187,7 @@ def _summarize_shipments(raw: list[dict], client: dict, unit_kg: float = UNIT_KG
         total_kg += kg
         rows.append({"date": r.get("ship_date"), "product": (r.get("product_name") or "") + (f"（{n}個）" if n > 1 else ""),
                      "kg": kg, "denpyo": "".join(ch for ch in (r.get("tracking_no") or "") if ch.isdigit())})
-    price = client.get("price_per_5kg", 4000)
+    price = _price_per_5kg(client)
     qty = total_kg / unit_kg
     source = "yamato" if any(r.get("channel") == "import" for r in raw) else "seed"
     return {"qty": qty, "total_kg": total_kg, "count": len(rows), "rows": rows,
@@ -375,7 +382,7 @@ def prepare_client(client: dict, target_ym: str, soffice: str = "soffice",
     # 請求書が両方260001になる不具合が発生した）。
     client["last_doc_no"] = doc_no
     upsert_client(client)
-    price = client.get("price_per_5kg", 4000)
+    price = _price_per_5kg(client)
     workdir = Path(workdir)
     xlsx = workdir / f"invoice_{client['id']}_{target_ym}.xlsx"
     info = build_invoice_xlsx(client, target_ym, s["qty"], doc_no, xlsx, unit_price=price)
@@ -447,7 +454,7 @@ def regenerate_pending(pending_key: str, qty: float, unit_price: float,
         pdf = invoice_pdf.build_invoice_pdf(
             invoice_to=client["invoice_to"], item_desc=item_with_unit(client.get("item_desc", ""), unit_kg),
             qty=qty, unit_price=unit_price, issue_date=issue_date, doc_no=p["doc_number"],
-            amount=amount)
+            amount=amount, unit_kg=unit_kg)
         p.pop("items", None)
     if unit_price_excl and not items:
         p["unit_price_excl"] = int(unit_price_excl)
@@ -560,7 +567,7 @@ def prepare_manual(client_id: str, issue_date: date, qty: float, unit_price: flo
         pdf = invoice_pdf.build_invoice_pdf(
             invoice_to=client["invoice_to"], item_desc=item_with_unit(client.get("item_desc", ""), unit_kg),
             qty=qty, unit_price=unit_price, issue_date=issue_date, doc_no=doc_no,
-            amount=amount)
+            amount=amount, unit_kg=unit_kg)
     pending = {
         "client_id": client["id"], "client_name": client["name"],
         "email": client["email"], "target_ym": target_ym, "month": issue_date.month,

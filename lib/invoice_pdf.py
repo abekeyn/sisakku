@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import io
+import re
 from datetime import date
 
 from reportlab.lib.pagesizes import A5
@@ -270,7 +271,8 @@ def _wrap(s: str, font: str, size: float, max_w: float) -> list[str]:
 def build_invoice_pdf(invoice_to: str, item_desc: str, qty: float, unit_price: float,
                       issue_date: date, doc_no, amount: int | None = None,
                       doc_type: str = "請求書", honorific: str = "御中",
-                      total_kg: float | None = None, items: list[dict] | None = None) -> bytes:
+                      total_kg: float | None = None, items: list[dict] | None = None,
+                      unit_kg: float | None = None) -> bytes:
     """請求書PDF(bytes)を作る。qtyは個数(1個あたりの重量はunit_price側で決まる)。
 
     amountを指定すると、税込合計をその金額に固定する（端数調整）。その場合、
@@ -280,6 +282,9 @@ def build_invoice_pdf(invoice_to: str, item_desc: str, qty: float, unit_price: f
     doc_type="納品書" のときは、同じ様式で表題を「納品書」、日付を「納品日」にし、
     金額・単価・税の欄と支払いの案内（振込先）を外し、品名と数量(kg)だけを載せる
     （total_kg＝合計kg）。honorific は宛名の敬称（御中／様）。
+
+    unit_kg を渡すと、個数が割り切れないとき（30kg単位で100kg＝3.33333個）は数量をkgで書き、
+    単価の下に「30kgあたり」と添える（金額の計算は変わらない）。
 
     items を渡すと複数商品の明細で作る（各行：name・qty・unit・price〔税込〕・rate・kg）。
     税率は8%・10%を混ぜられ、税率ごとの対象額と消費税を載せる。items が無ければ従来の1行。
@@ -349,9 +354,12 @@ def build_invoice_pdf(invoice_to: str, item_desc: str, qty: float, unit_price: f
     text(w - m - 14, box_y + 5, f"¥ {total:,} －", size=16, align="right")
 
     # 明細
+    by_kg = bool(unit_kg) and abs(qty - round(qty)) > 1e-6
+    if by_kg:      # 品名の末尾の「30㎏」は外す（数量をkgで書くので、紛らわしくしない）
+        item_desc = re.sub(r"[\s　]*[\d.]+[\s　]*(?:㎏|kg|KG|キロ)[\s　]*$", "", item_desc or "")
     ty = box_y - 48
     text(m, ty, "内容", size=8.5)
-    text(212, ty, "数量(個)", size=8.5)
+    text(212, ty, "数量" if by_kg else "数量(個)", size=8.5)
     text(256, ty, "単価(税抜)", size=8.5)
     text(312, ty, "税率", size=8.5)
     text(w - m, ty, "金額(税抜)", size=8.5, align="right")
@@ -362,11 +370,13 @@ def build_invoice_pdf(invoice_to: str, item_desc: str, qty: float, unit_price: f
     lines = _wrap(item_desc, pc.FONT_NAME, 9.5, 212 - 8 - m)
     for i, ln in enumerate(lines):
         text(m, ty - i * 13, ln, size=9.5)
-    text(216, ty, f"{qty:g}", size=9.5)
+    text(212 if by_kg else 216, ty, f"{round(qty * unit_kg, 2):g}kg" if by_kg else f"{qty:g}", size=9.5)
     text(256, ty, f"¥{unit_excl:,}", size=9.5)
+    if by_kg:
+        text(256, ty - 11, f"（{unit_kg:g}kgあたり）", size=7)
     text(312, ty, "8%", size=9.5)
     text(w - m, ty, f"¥{line_excl:,}", size=9.5, align="right")
-    ty -= (len(lines) - 1) * 13
+    ty -= max((len(lines) - 1) * 13, 11 if by_kg else 0)      # 「30kgあたり」が下の線に重ならないように
     c.line(m, ty - 9, w - m, ty - 9)
 
     ty -= 30
