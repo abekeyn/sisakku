@@ -180,6 +180,11 @@ def _dashboard(m: dict) -> None:
                              f'{_n(m["reserved_kg"])}<span style="font-size:1rem;font-weight:600"> kg</span>',
                              f'未出荷の注文 {m["reserved_n"]}件分'),
                       unsafe_allow_html=True)
+        genmai = m["cfg"].get("genmai_varieties") or []
+        if known and genmai:
+            y = float(m["cfg"].get("milling_yield") or 0.9) or 0.9
+            st.caption(f'{"・".join(genmai)}は玄米で持っている扱いです。精米で出荷した分は、玄米の在庫から引いています'
+                       f'（精米1kg＝玄米 約{1 / y:.2f}kg）。')
         st.write("")
         k = st.columns(3)
         mom = m["mom_pct"]

@@ -1019,7 +1019,10 @@ def _alerts(*, cfg, now, total, has_base, has_counts, last_count, risk, run_out,
     neg = [r for r in stock_rows if r["kg"] < -0.05]
     if neg and has_base:
         names = "、".join(f'{r["variety"]}{r["form"]}（{r["location"]}）' for r in neg[:3])
-        add("warn", "マイナス在庫", f"{names}がマイナスです。入庫や棚卸の記録を確認してください。")
+        hint = ("玄米で持って出荷のたびに精米している品種は、「設定」タブの「玄米で持っていて、精米は売るたびに作る品種」"
+                "に入れると、玄米から引くようになります。" if any(r["form"] == "精米" for r in neg)
+                else "入庫や棚卸の記録を確認してください。")
+        add("warn", "マイナス在庫", f"{names}がマイナスです。{hint}")
     for name, a, b in hot[:2]:
         add("info", "高回転取引先", f"{name}の直近3か月の月平均は{a:,.0f}kgで、その前の3か月（{b:,.0f}kg）より増えています。")
     for w in (waiting or [])[:4]:
