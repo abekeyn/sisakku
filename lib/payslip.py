@@ -146,6 +146,10 @@ def year_total(emp_id: str, year: int) -> dict:
 def payslip_folder() -> Path | None:
     """保存先フォルダ。親（発行書類）があれば給与明細フォルダを自動作成する。"""
     p = Path(db.get_setting(FOLDER_KEY) or DEFAULT_FOLDER)
+    if not p.is_absolute():
+        # クラウド(Linux)ではWindowsのパスがただのファイル名扱いになり、親が「.」になる。
+        # ここで止めないとサーバー上に書いて「PCに保存済み」と記録し、PCへ保存されなくなる。
+        return None
     if p.exists():
         return p
     if p.parent.exists():

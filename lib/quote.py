@@ -255,6 +255,8 @@ def quote_folder(client_id: str = "") -> Path | None:
             if f:
                 return f
     p = Path(db.get_setting(FOLDER_KEY) or DEFAULT_FOLDER)
+    if not p.is_absolute():
+        return None      # クラウド(Linux)。書くと「PCに保存済み」の誤記録になる（payslipと同じ）
     if p.exists():
         return p
     if p.parent.exists():

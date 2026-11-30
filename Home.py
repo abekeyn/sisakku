@@ -2963,7 +2963,8 @@ def _payroll_issue() -> None:
         ym = st.selectbox("対象月", _recent_months(), key="pay_ym")
     y, mo = int(ym[:4]), int(ym[5:7])
     with c3:
-        pay_date = st.date_input("支給日", value=_month_end(y, mo), key="pay_date",
+        # keyに対象月を含める。固定のkeyだと、対象月を変えても支給日・計算期間が前の月のまま残る
+        pay_date = st.date_input("支給日", value=_month_end(y, mo), key=f"pay_date_{ym}",
                                  format="YYYY/MM/DD")
     emp = payslip.get_employee(emp_id) or {}
 
@@ -2971,7 +2972,7 @@ def _payroll_issue() -> None:
     with c4:
         period = st.date_input(
             "計算期間", value=(date(y, mo, 1), _month_end(y, mo)),
-            key="pay_period", format="YYYY/MM/DD")
+            key=f"pay_period_{ym}", format="YYYY/MM/DD")
     with c5:
         show_attend = st.checkbox("勤怠（就業日数・労働時間）を記載する", key="pay_attend")
     p_from, p_to = (period if isinstance(period, tuple) and len(period) == 2
