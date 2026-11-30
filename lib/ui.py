@@ -281,6 +281,23 @@ def inject_css() -> None:
             box-shadow: 0 4px 16px rgba(201,162,75,.3);
         }}
 
+        /* ===== 請求先の選択：同じ幅のマス目にそろえ、並び順（A→Z）を目で追えるようにする ===== */
+        [data-testid="stButtonGroup"] label {{ white-space:nowrap; }}
+        .st-key-bill_client [data-testid="stElementContainer"],
+        .st-key-bill_client[data-testid="stElementContainer"],
+        .st-key-bill_client [data-testid="stButtonGroup"] {{ width:100% !important; }}
+        .st-key-bill_client [data-testid="stButtonGroup"] {{ display:block; }}
+        .st-key-bill_client [data-testid="stButtonGroup"] [role="radiogroup"],
+        .st-key-bill_client [data-testid="stButtonGroup"] [role="group"] {{
+            display:grid !important; width:100% !important; max-width:100% !important;
+            grid-template-columns:repeat(auto-fill, minmax(min(13rem, 46%), 1fr)); gap:6px;
+        }}
+        .st-key-bill_client [data-testid="stButtonGroup"] button {{
+            width:100%; justify-content:flex-start; min-height:2.7rem; margin:0; padding:.35rem .8rem;
+            letter-spacing:.02em; text-align:left;
+        }}
+        .st-key-bill_client [data-testid="stButtonGroup"] button p {{ white-space:normal; line-height:1.35; }}
+
         /* ===== ステップバー（ホーム） ===== */
         .st-key-stepbar [data-testid="stElementContainer"],
         .st-key-stepbar [data-testid="stButtonGroup"],

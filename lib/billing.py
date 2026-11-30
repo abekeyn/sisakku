@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import calendar
 import re
+import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 
@@ -73,12 +74,58 @@ def _locked(fn):
     return wrapper
 
 
+# ===== 請求先の並び順（会社の種類を除いた、ローマ字のアルファベット順） =====
+_LEGAL_RE = re.compile(r"株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|一般財団法人|公益社団法人|"
+                       r"公益財団法人|社会福祉法人|医療法人|農事組合法人|相互会社|（株）|\(株\)|㈱|（有）|\(有\)|㈲")
+_KANA = dict(zip(
+    "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん"
+    "がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽぁぃぅぇぉゃゅょゎゔ",
+    "a i u e o ka ki ku ke ko sa shi su se so ta chi tsu te to na ni nu ne no ha hi fu he ho ma mi mu me mo "
+    "ya yu yo ra ri ru re ro wa o n ga gi gu ge go za ji zu ze zo da ji zu de do ba bi bu be bo pa pi pu pe po "
+    "a i u e o ya yu yo wa vu".split()))
+
+
+def short_name(name: str) -> str:
+    """一覧に出す名前。株式会社などの会社の種類と、末尾の「様」を外す（書類の宛名は変えない）。"""
+    s = _LEGAL_RE.sub("", name or "").strip(" 　")
+    return re.sub(r"様$", "", s).strip(" 　") or (name or "")
+
+
+def _romaji(s: str) -> str:
+    out = []
+    for ch in unicodedata.normalize("NFKC", s or ""):
+        if "ァ" <= ch <= "ヶ":
+            ch = chr(ord(ch) - 0x60)          # カタカナ → ひらがな
+        if ch in "っッー":
+            continue
+        if ch in _KANA:
+            r = _KANA[ch]
+            if ch in "ゃゅょ" and out and out[-1].endswith("i"):
+                out[-1] = out[-1][:-1]         # きゃ → kya
+            out.append(r)
+        elif ch.isalnum():
+            out.append(ch.lower())
+    return "".join(out)
+
+
+def client_sort_key(client: dict | None, name: str = "") -> tuple[str, str]:
+    """並び順。請求先マスタの「並び順の読み」があればそれ、無ければ名前から。
+    漢字で始まる名前は読みが分からないので、保存先フォルダの頭文字（k_京香様 の k）を使う。"""
+    c = client or {}
+    name = c.get("name") or name
+    key = _romaji((c.get("yomi") or "").strip() or short_name(name))
+    if not (key[:1].isascii() and key[:1].isalnum()):
+        m = re.match(r"([A-Za-z])[_‗]", c.get("folder") or "")
+        key = (m.group(1).lower() if m else "~") + key
+    return (key, name)
+
+
 def get_clients() -> list[dict]:
     cs = db.get_setting(CLIENTS_KEY)
     if not cs:
         db.set_setting(CLIENTS_KEY, DEFAULT_CLIENTS)
         return [dict(c) for c in DEFAULT_CLIENTS]
-    return cs
+    return sorted(cs, key=client_sort_key)
 
 
 def get_client(client_id: str) -> dict | None:

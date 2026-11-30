@@ -2583,7 +2583,8 @@ def _billing_browser() -> None:
     for d in by_client.values():
         d["open"].sort(key=lambda t: (t[1]["issue_date"], t[0]), reverse=True)
         d["sent"].sort(key=lambda t: (t[1]["issue_date"], t[0]), reverse=True)
-    ids = sorted(by_client, key=lambda c: by_client[c]["name"])
+    masters = {c["id"]: c for c in billing.get_clients()}
+    ids = sorted(by_client, key=lambda c: billing.client_sort_key(masters.get(c), by_client[c]["name"]))
 
     # 作成の直後に、その請求先・表示・月へ移る（ウィジェット生成の前に値を入れる）。
     # 請求書は裏で作るので、できるまで予約を残す（作成前に使い切ると、まだ請求書のない請求先は
@@ -2606,7 +2607,8 @@ def _billing_browser() -> None:
 
     def _cl_label(c: str) -> str:
         n = len(by_client[c]["open"])
-        return by_client[c]["name"] + (f"（未確定{n}）" if n else "")
+        name = billing.short_name((masters.get(c) or {}).get("name") or by_client[c]["name"])
+        return name + (f"（未確定{n}）" if n else "")
 
     cid = st.segmented_control("請求先", ids, format_func=_cl_label, key="bill_client",
                                selection_mode="single") or ids[0]
@@ -2708,6 +2710,10 @@ def _client_form(c: dict, cust_opts: dict, is_new: bool) -> None:
         cid = st.text_input("ID（英数字・重複不可）", c.get("id", ""),
                             disabled=not is_new, key=f"cid_{fid}")
         name = st.text_input("表示名", c.get("name", ""), key=f"nm_{fid}")
+        yomi = st.text_input("並び順の読み（ローマ字かかな）", c.get("yomi", ""), key=f"ym_{fid}",
+                             placeholder="例：yoshizawa／よしざわ",
+                             help="請求先の一覧は、この読みのアルファベット順に並びます。"
+                                  "「株式会社」などは入れずに書きます。")
         invoice_to = st.text_input("請求書の宛名（「御中」の前）",
                                    c.get("invoice_to", ""), key=f"it_{fid}")
         email = st.text_input("送付先メールアドレス", c.get("email", ""), key=f"em_{fid}")
@@ -2764,7 +2770,7 @@ def _client_form(c: dict, cust_opts: dict, is_new: bool) -> None:
                 st.error("ID と メールアドレスは必須です。")
                 return
             billing.upsert_client({
-                "id": cid.strip(), "name": name.strip(),
+                "id": cid.strip(), "name": name.strip(), "yomi": yomi.strip(),
                 "invoice_to": invoice_to.strip(), "email": email.strip(),
                 "customer_id": customer_id, "price_per_5kg": int(price),
                 "unit_kg": float(unit_kg),
