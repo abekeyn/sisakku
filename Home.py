@@ -723,6 +723,7 @@ def _month_end_banner() -> None:
     if b2.button("請求書を作る", key="home_to_billing", type="primary", use_container_width=True):
         # ナビは画面全体の部品なので、次の実行の冒頭で切り替える（fragmentの中からは直接変えられない）
         st.session_state["nav_goto"] = "請求"
+        st.session_state["mb_open"] = True     # この近道から来たときは、まとめて作成を開いておく
         st.rerun(scope="app")
 
 
@@ -2414,7 +2415,8 @@ def _set_bill_focus(client_id: str) -> None:
 
 def _billing_issue() -> None:
     _show_flash()
-    with st.expander("📅 月の請求書をまとめて作成（1ボタン）", expanded=True):
+    # 普段は折りたたむ。key と on_change で開閉を覚えさせないと、中の項目を触るたびに閉じてしまう
+    with st.expander("📅 月の請求書をまとめて作成（1ボタン）", key="mb_open", on_change="rerun"):
         _monthly_bulk_panel()
     with st.expander("＋ 手入力で請求書を新規作成（自動集計を使わない）"):
         # 「有効（月末に自動作成する）」は自動集計フローだけの設定。手入力作成は
