@@ -1389,7 +1389,9 @@ def _announce_pdf_split() -> None:
 
         from . import billing
         if hasattr(billing, "pdf_of"):
-            db.set_setting("pdf_split_ready", {"at": datetime.now().isoformat(), "os": platform.system()})
+            db.set_setting("pdf_split_ready", {"at": datetime.now().isoformat(), "os": platform.system(),
+                                               "db": hasattr(db, "get_doc") and hasattr(db, "_split_docs"),
+                                               "check": 2})
     except Exception:  # noqa: BLE001
         pass
 
