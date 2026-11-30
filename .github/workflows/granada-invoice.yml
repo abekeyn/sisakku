@@ -24,15 +24,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 末日判定（JST）
+      # GitHubの定時実行は大きく遅れることがある（実績で9時間近く）。実行した時刻の日付で判定すると、
+      # JSTの0時を越えた日は作られずに終わるので、定時実行は予定時刻(06:00 UTC)より6時間前を基準にする
+      # （24時間までの遅れなら、予定していた日付になる）。
+      - name: 末日判定
         id: lastday
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import datetime, calendar, os
-          jst = datetime.datetime.utcnow() + datetime.timedelta(hours=9)
-          is_last = jst.day == calendar.monthrange(jst.year, jst.month)[1]
+          ref = datetime.datetime.utcnow() - datetime.timedelta(hours=6)
+          is_last = ref.day == calendar.monthrange(ref.year, ref.month)[1]
           manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
           print("run=" + ("yes" if (is_last or manual) else "no"))
+          print("month=" + ("" if manual else ref.strftime("%Y-%m")))
           PY
 
       - name: Python
@@ -57,5 +61,6 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: |
           ARGS="--prepare --soffice soffice --workdir ."
-          if [ -n "${{ github.event.inputs.month }}" ]; then ARGS="$ARGS --month ${{ github.event.inputs.month }}"; fi
+          MONTH="${{ github.event.inputs.month || steps.lastday.outputs.month }}"
+          if [ -n "$MONTH" ]; then ARGS="$ARGS --month $MONTH"; fi
           python -m lib.billing $ARGS
