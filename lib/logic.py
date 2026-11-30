@@ -51,7 +51,62 @@ def parse_product_name(raw: str) -> dict:
 
     m = re.search(r"(\d+(?:\.\d+)?)\s*kg", n)
     weight = float(m.group(1)) if m else 0.0
+    weight *= pack_count(n)
     return {"category": category, "weight_kg": weight, "needs_milling": needs_milling}
+
+
+def pack_count(name: str) -> int:
+    """品名の末尾の「×2」などの個数（精米5kg×2 は 5kgの袋が2つで、10kg）。無ければ1。"""
+    m = re.search(r"[×x]\s*(\d{1,2})\s*(?:袋|個)?\s*$", unicodedata.normalize("NFKC", name or ""))
+    return max(int(m.group(1)), 1) if m else 1
+
+
+def _person(name: str) -> str:
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", name or "")).lower()
+
+
+def history_duplicates(orders) -> set:
+    """数量を数えるときに外す、ヤマトの発行済データから取り込んだ行のID。
+
+    ヤマトは伝票を出し直すことがあるので、同じ人・同じ日の注文（LINE・ショップ・手入力）があれば、
+    注文の量が正しい（2026-11-30 阿部さん確認）。取込どうしで伝票番号が同じ行も1つだけ数える。
+    注文の行は消さない。天のつぶと他の品種は別々に突き合わせる。
+    """
+    def digits(s):
+        return "".join(ch for ch in (s or "") if ch.isdigit())
+
+    def day(o):
+        return o.get("ship_date") or o.get("order_date") or ""
+
+    def other(o):
+        return "天のつぶ" in (o.get("product_name") or "")
+
+    shipped = [o for o in orders if o.get("status") == "shipped"]
+    shop = [o for o in shipped if o.get("channel") != "import"]
+    by_name = {(_person(o.get("customer_name")), day(o), other(o)) for o in shop}
+    by_cid = {(o.get("customer_id"), day(o), other(o)) for o in shop if o.get("customer_id")}
+    by_trk = {(digits(o.get("tracking_no")), day(o)): _person(o.get("customer_name"))
+              for o in shop if digits(o.get("tracking_no"))}
+    dup, seen = set(), set()
+    for o in sorted(shipped, key=lambda o: int(o.get("id") or 0)):
+        if o.get("channel") != "import":
+            continue
+        trk, d = digits(o.get("tracking_no")), day(o)
+        who = by_trk.get((trk, d)) or _person(o.get("customer_name"))
+        if (who, d, other(o)) in by_name or (o.get("customer_id"), d, other(o)) in by_cid:
+            dup.add(o["id"])
+            continue
+        if trk:
+            if trk in seen:
+                dup.add(o["id"])
+            seen.add(trk)
+    return dup
+
+
+def countable_orders(orders) -> list:
+    """集計に使う注文の一覧（二重になる取込の行を除く）。"""
+    dup = history_duplicates(orders)
+    return [o for o in orders if o.get("id") not in dup] if dup else list(orders)
 
 
 def seed_default_products() -> None:

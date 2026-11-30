@@ -23,7 +23,7 @@ import io
 import re
 from datetime import date, datetime, timedelta, timezone
 
-from . import db
+from . import db, logic
 
 JST = timezone(timedelta(hours=9))
 
@@ -194,7 +194,7 @@ def seimai_equiv(genmai_kg: float, seimai_kg: float) -> float:
 def sales_detail(orders, start: date, end: date, flags: dict) -> list[dict]:
     """期間内の販売明細（1注文1行）。日付の取れない注文は除く。"""
     rows = []
-    for o in orders:
+    for o in logic.countable_orders(orders):
         d = parse_date(o.get("order_date")) or parse_date(o.get("ship_date")) \
             or parse_date(o.get("created_at"))
         if d is None or not (start <= d <= end):

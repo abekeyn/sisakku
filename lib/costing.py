@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from lib import analytics, db, ledger
+from lib import analytics, db, ledger, logic
 
 SETTINGS_KEY = "costing"
 
@@ -178,6 +178,7 @@ def sold_volume(orders, start: date, end: date, flags: dict,
 def annual(orders, start: date, end: date, flags: dict, s: dict) -> dict:
     """年度の収支。売上は実績、原価は生産原価から按分した概算。"""
     prod = production(s)
+    orders = logic.countable_orders(orders)
     in_range = [o for o in orders
                 if (d := analytics.order_date(o)) and start <= d <= end]
     sales = sum(analytics.order_amount(o) for o in in_range)
@@ -218,7 +219,7 @@ def annual(orders, start: date, end: date, flags: dict, s: dict) -> dict:
 def monthly(orders, start: date, end: date) -> list[dict]:
     """年度内の月別売上。グラフ用に年月の昇順で返す。"""
     buckets: dict[str, dict] = {}
-    for o in orders:
+    for o in logic.countable_orders(orders):
         d = analytics.order_date(o)
         if not d or not (start <= d <= end):
             continue

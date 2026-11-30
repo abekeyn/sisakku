@@ -22,7 +22,7 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from lib import bg, config, db
+from lib import bg, config, db, logic
 from lib.granada_cloud import (JP_DATE_FMT, TEMPLATE_XLSX, _kg_from_name,
                                _ntfy, _smtp_send, pdf_filename, xlsx_to_pdf)
 
@@ -154,52 +154,37 @@ def delete_client(client_id: str) -> None:
 
 
 # ===== 集計 =======================================================================
-def month_shipments(client: dict, target_ym: str) -> dict:
-    """請求先clientの集計対象顧客の、target_ym('YYYY-MM')出荷を伝票で重複排除集計。"""
-    like = target_ym.replace("-", "/") + "%"
-    q = sa.text("""
-        select o.id, o.ship_date, o.external_id, p.name as pname, p.weight_kg
-        from orders o join products p on p.id = o.product_id
-        where o.customer_id = :cid and o.ship_date like :like
-        order by o.ship_date
-    """)
-    with db.get_engine().connect() as c:
-        raw = [dict(r._mapping) for r in
-               c.execute(q, {"cid": client["customer_id"], "like": like})]
+def _shipped_rows(ym: str) -> list[dict]:
+    """ym（'YYYY-MM'）に出荷確定した注文。ヤマトの取込と二重になる行は除く（logic.history_duplicates）。"""
+    like = ym.replace("-", "/")
+    rows = [o for o in logic.countable_orders(db.list_orders())
+            if o.get("status") == "shipped" and (o.get("ship_date") or "").startswith(like)]
+    return sorted(rows, key=lambda o: (o.get("ship_date") or "", int(o.get("id") or 0)))
 
+
+def month_shipments(client: dict, target_ym: str) -> dict:
+    """請求先clientの集計対象顧客の、target_ym('YYYY-MM')の出荷を集計。"""
+    cid = int(client.get("customer_id") or 0)
+    raw = [o for o in _shipped_rows(target_ym) if cid and int(o.get("customer_id") or 0) == cid]
     return _summarize_shipments(raw, client)
 
 
 def _summarize_shipments(raw: list[dict], client: dict, unit_kg: float = UNIT_KG) -> dict:
-    """出荷行（raw）を、伝票で重複排除して数量・金額にまとめる。unit_kg あたりの単価で金額を出す。"""
-    yamato, seen = [], set()
-    for r in raw:
-        ext = (r.get("external_id") or "").strip()
-        if ext.startswith("yamato:"):
-            d = ext.split(":", 1)[1]
-            if d in seen:
-                continue
-            seen.add(d)
-            yamato.append((r, d))
-    warning = ""
-    if yamato:
-        chosen, source = yamato, "yamato"
-    else:
-        chosen, source = [(r, "") for r in raw], "seed"
-        if raw:
-            warning = "ヤマト取込データが未同期の可能性があります（伝票番号なし）。PCで最新の出荷取込をご確認ください。"
-
+    """出荷行（raw）を数量・金額にまとめる。unit_kg あたりの単価で金額を出す。"""
     rows, total_kg = [], 0.0
-    for r, d in chosen:
-        kg = r["weight_kg"] or _kg_from_name(r["pname"])
+    for r in raw:
+        n = r.get("qty") or 1
+        kg = (r.get("weight_kg") or _kg_from_name(r.get("product_name"))) * n
         if kg <= 0:
             continue
         total_kg += kg
-        rows.append({"date": r["ship_date"], "product": r["pname"], "kg": kg, "denpyo": d})
+        rows.append({"date": r.get("ship_date"), "product": (r.get("product_name") or "") + (f"（{n}個）" if n > 1 else ""),
+                     "kg": kg, "denpyo": "".join(ch for ch in (r.get("tracking_no") or "") if ch.isdigit())})
     price = client.get("price_per_5kg", 4000)
     qty = total_kg / unit_kg
+    source = "yamato" if any(r.get("channel") == "import" for r in raw) else "seed"
     return {"qty": qty, "total_kg": total_kg, "count": len(rows), "rows": rows,
-            "amount": int(round(qty * price)), "source": source, "warning": warning}
+            "amount": int(round(qty * price)), "source": source, "warning": ""}
 
 
 def monthly_invoices(client_id: str, ym: str, allp: dict | None = None) -> list[dict]:
@@ -226,17 +211,9 @@ def month_summary(ym: str) -> list[dict]:
     数えるのは、出荷確定した（発送済み・手渡し完了）出荷だけ。
     数量は請求先ごとの単位（unit_kg）で割った個数。金額＝個数×単価（税込）。
     """
-    like = ym.replace("-", "/") + "%"
-    q = sa.text("""
-        select o.customer_id, o.id, o.ship_date, o.external_id, p.name as pname, p.weight_kg
-        from orders o join products p on p.id = o.product_id
-        where o.ship_date like :like and o.status = 'shipped'
-        order by o.ship_date
-    """)
     by_cust: dict[int, list[dict]] = {}
-    with db.get_engine().connect() as c:
-        for r in c.execute(q, {"like": like}).mappings():
-            by_cust.setdefault(int(r["customer_id"] or 0), []).append(dict(r))
+    for r in _shipped_rows(ym):
+        by_cust.setdefault(int(r.get("customer_id") or 0), []).append(r)
     existing: dict[str, list[dict]] = {}
     for k, p in get_pendings().items():
         if p.get("target_ym") == ym:
@@ -409,7 +386,7 @@ def prepare_client(client: dict, target_ym: str, soffice: str = "soffice",
         "issue_date": info["issue_date"], "doc_number": doc_no,
         "qty": s["qty"], "total_kg": s["total_kg"], "unit_kg": UNIT_KG, "unit_price": price,
         "amount": s["amount"], "rows": s["rows"], "source": s["source"],
-        "warning": s["warning"],
+        "warning": s["warning"], "monthly": True,
         "pdf_b64": base64.b64encode(pdf.read_bytes()).decode("ascii"),
         "pdf_name": pdf_filename(info["issue_date"]),
         "status": "pending", "prepared_at": datetime.now().isoformat(timespec="seconds"),

@@ -1299,9 +1299,11 @@ def view_customers():
                      if key in logic.normalize_text(c["name"])
                      or key in logic.normalize_text(c["address"])]
 
+    all_orders = db.list_orders()
     order_counts: dict[int, int] = {}
-    for o in db.list_orders():
+    for o in logic.countable_orders(all_orders):
         order_counts[o["customer_id"]] = order_counts.get(o["customer_id"], 0) + 1
+    has_rows = {o["customer_id"] for o in all_orders}     # 削除できるのは記録が1件も無いお客様だけ
 
     st.caption(f"{len(customers)} 名")
     shown = _shown_count("cust_n", q.strip())
@@ -1332,7 +1334,7 @@ def view_customers():
         with k2.popover("操作", use_container_width=True):
             if st.button("✎ 編集", key=f'ce{c["id"]}', use_container_width=True):
                 dlg_customer(c)
-            if n == 0:
+            if c["id"] not in has_rows:
                 if st.button("🗑 削除", key=f'cd{c["id"]}', use_container_width=True):
                     st.session_state["del_cust"] = c["id"]
                     st.rerun(scope="fragment")
@@ -1697,7 +1699,7 @@ def _top_customers_chart(stats, n: int = 8):
 
 def view_analytics():
     tab_sales, tab_cust = st.tabs(["売上", "顧客"])
-    orders = db.list_orders()
+    orders = logic.countable_orders(db.list_orders())     # 取込と注文の二重は数えない
 
     with tab_sales:
         if not any(p.get("price") for p in db.list_products(active_only=False)):

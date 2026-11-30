@@ -20,7 +20,7 @@ import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
-from . import db, ledger
+from . import db, invoice_pdf, ledger, logic
 
 JST = timezone(timedelta(hours=9))
 CONFIG_KEY = "stock_config"
@@ -191,6 +191,26 @@ def link_named_plans(plans: dict, clients: list) -> dict:
     return out
 
 
+def _doc_lines(inv: dict | None, c: dict, item: str, kg: float, cfg: dict) -> list[tuple]:
+    """請求書・領収書の数量を (品種, 形態, kg) に分ける。品目が複数ある請求書は品目ごとに数える
+    （例：コシヒカリと天のつぶを1通で請求した分を、全部コシヒカリから引かない）。"""
+    parts = []
+    for it in invoice_pdf.clean_items((inv or {}).get("items")):
+        w = it["qty"] if it["unit"] in invoice_pdf._KG_UNITS else it["qty"] * it["kg"]
+        if w <= 0:
+            continue
+        name = it["name"]
+        variety = next((v for v in cfg["varieties"] if v and v in name), "") or client_variety(c, name, cfg)
+        parts.append((variety, "玄米" if ("玄米" in name and "精米" not in name) else "精米", w))
+    total = sum(w for *_, w in parts)
+    if total <= 0:
+        return [(client_variety(c, item, cfg), "玄米" if ("玄米" in item and "精米" not in item) else "精米", kg)]
+    merged: dict[tuple, float] = {}
+    for v, f, w in parts:
+        merged[(v, f)] = merged.get((v, f), 0.0) + kg * w / total
+    return [(v, f, x) for (v, f), x in merged.items()]
+
+
 def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
     """出庫行（在庫から出たもの）と確保行（未出荷の注文）を作る。
 
@@ -225,7 +245,7 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
 
     shipped = [o for o in orders if o.get("status") == "shipped"]
     shipped.sort(key=lambda o: (_order_date(o) or date.min, int(o.get("id") or 0)))
-    seen_tracking: set[tuple] = set()
+    history_dup = logic.history_duplicates(orders)
     for o in shipped:
         d = _order_date(o)
         if d is None:
@@ -234,12 +254,7 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
         if not parts:
             continue
         cid = int(o.get("customer_id") or 0)
-        trk = (o.get("tracking_no") or "").strip()
-        dup = False
-        if trk:
-            k = (cid, trk)
-            dup = k in seen_tracking
-            seen_tracking.add(k)
+        dup = o.get("id") in history_dup
         variety = client_variety(b2b_ids.get(cid), o.get("product_name") or "", cfg)
         cname = _clean_name(o.get("customer_name") or "")
         b2b = cid in b2b_ids
@@ -257,7 +272,7 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
                 "excluded": rid in excluded, "skip": covered,
                 "note": ("領収書・請求書で数えるため、注文は数えません" if covered
                          else "請求書・領収書の発行前の出荷（発行されると書類で数えます）" if b2b
-                         else "同じ伝票番号の注文と重複" if dup else ""),
+                         else "注文の記録がある（または出し直した）ヤマトの伝票は数えません" if dup else ""),
                 "product": o.get("product_name") or "",
                 "b2b_client": b2b_ids[cid]["id"] if b2b else "",
             })
@@ -295,16 +310,15 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
             note += "（請求書が見つからないため金額から概算）" if kg else "（数量が分からないため0kg）"
         cname = _clean_name(c.get("name") or "").rstrip("様").strip()
         cid = int(c.get("customer_id") or 0)
-        form = "玄米" if ("玄米" in item and "精米" not in item) else "精米"
-        variety = client_variety(c, item, cfg)
-        out.append({
-            "id": f"r{rid}", "date": d, "customer_key": f"b:{c['id']}",
-            "customer": cname, "customer_id": cid, "source": "領収書",
-            "variety": variety, "form": form, "kg": kg,
-            "location": _default_loc(form, cfg, variety), "dup": False,
-            "excluded": f"r{rid}" in excluded, "skip": False, "note": note,
-            "product": item, "b2b_client": c["id"],
-        })
+        for n_, (variety, form, part_kg) in enumerate(_doc_lines(inv, c, item, kg, cfg)):
+            out.append({
+                "id": f"r{rid}" + (f":{n_}" if n_ else ""), "date": d, "customer_key": f"b:{c['id']}",
+                "customer": cname, "customer_id": cid, "source": "領収書",
+                "variety": variety, "form": form, "kg": part_kg,
+                "location": _default_loc(form, cfg, variety), "dup": False,
+                "excluded": f"r{rid}" in excluded, "skip": False, "note": note,
+                "product": item, "b2b_client": c["id"],
+            })
     # 領収書を発行していない請求先：確定済み（送信・確定した）請求書で数える
     if cfg.get("count_sent_invoices", True):
         rec_keys = {v.get("invoice_key") for v in receipts.values() if v.get("invoice_key")}
@@ -321,18 +335,17 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
             if d is None or kg <= 0:
                 continue
             item = c.get("item_desc") or ""
-            form = "玄米" if ("玄米" in item and "精米" not in item) else "精米"
-            variety = client_variety(c, item, cfg)
             cname = _clean_name(c.get("name") or "").rstrip("様").strip()
             cid = int(c.get("customer_id") or 0)
-            out.append({
-                "id": f"i{k}", "date": d, "customer_key": f"b:{c['id']}",
-                "customer": cname, "customer_id": cid, "source": "請求書",
-                "variety": variety, "form": form, "kg": kg,
-                "location": _default_loc(form, cfg, variety), "dup": False,
-                "excluded": f"i{k}" in excluded, "skip": False,
-                "note": "確定済みの請求書（領収書は未発行）", "product": item, "b2b_client": c["id"],
-            })
+            for n_, (variety, form, part_kg) in enumerate(_doc_lines(p, c, item, kg, cfg)):
+                out.append({
+                    "id": f"i{k}" + (f":{n_}" if n_ else ""), "date": d, "customer_key": f"b:{c['id']}",
+                    "customer": cname, "customer_id": cid, "source": "請求書",
+                    "variety": variety, "form": form, "kg": part_kg,
+                    "location": _default_loc(form, cfg, variety), "dup": False,
+                    "excluded": f"i{k}" in excluded, "skip": False,
+                    "note": "確定済みの請求書（領収書は未発行）", "product": item, "b2b_client": c["id"],
+                })
     out.sort(key=lambda r: (r["date"], r["id"]))
     return out, reserved
 
@@ -1043,7 +1056,7 @@ def _alerts(*, cfg, now, total, has_base, has_counts, last_count, risk, run_out,
             f"このペースだと{month_end_text(plan['harvest_ym'])}の時点で白米換算で約{plan['surplus_w']:,.0f}kg余ります。"
             f"月{plan['target_w']:,.0f}kgを目安に売りたいところです。")
     if dup_n:
-        add("info", "重複を除外", f"同じ伝票番号の注文{dup_n}件を、二重に数えないよう自動で除外しています。")
+        add("info", "重複を除外", f"注文の記録があるヤマトの発送や出し直した伝票など{dup_n}件は、二重に数えないよう除いています。")
     return out
 
 

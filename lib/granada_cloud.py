@@ -33,7 +33,8 @@ JP_DATE_FMT = 'yyyy"年"m"月"d"日"'
 def _kg_from_name(name: str) -> float:
     t = unicodedata.normalize("NFKC", name or "").replace("kg", "㎏").replace("KG", "㎏")
     m = re.search(r"(\d+(?:\.\d+)?)\s*㎏", t)
-    return float(m.group(1)) if m else 0.0
+    from .logic import pack_count
+    return float(m.group(1)) * pack_count(name) if m else 0.0
 
 
 def month_shipments_db(target_ym: str, customer_id: int = CUSTOMER_ID) -> dict:
