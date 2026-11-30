@@ -1380,22 +1380,6 @@ _PREFETCH_KEYS = (
 )
 
 
-@lru_cache(maxsize=1)
-def _announce_pdf_split() -> None:
-    """（移行用）このアプリが「PDFを別の行から読める版」で動いていることをDBに記す。"""
-    try:
-        import platform
-        from datetime import datetime
-
-        from . import billing
-        if hasattr(billing, "pdf_of"):
-            db.set_setting("pdf_split_ready", {"at": datetime.now().isoformat(), "os": platform.system(),
-                                               "db": hasattr(db, "get_doc") and hasattr(db, "_split_docs"),
-                                               "check": 2})
-    except Exception:  # noqa: BLE001
-        pass
-
-
 def setup_page() -> None:
     st.set_page_config(
         page_title="阿部農園基幹システム",
@@ -1405,7 +1389,6 @@ def setup_page() -> None:
     inject_css()
     _inject_pwa()
     loading_gate()
-    _announce_pdf_split()
     require_login()
     try:
         db.prefetch_settings(_PREFETCH_KEYS)
