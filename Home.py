@@ -281,6 +281,29 @@ def dlg_add_order():
                 st.rerun()
 
 
+_SHOP_NAMES = {"base": "BASE", "shopify": "Shopify", "komeful": "コメフル"}
+
+
+@st.dialog("注文を取り消す")
+def dlg_cancel_order(o):
+    st.markdown(f'**{o["customer_name"]} 様**\n\n{o["product_name"]} × {o["qty"] or 1}')
+    st.caption(f'注文日 {o["order_date"] or "-"}')
+    if o["status"] == "shipped":
+        st.warning("**出荷済み**の注文です。取り消すと、売上と在庫の集計からも外れます。")
+    shop = _SHOP_NAMES.get(o["channel"])
+    if shop:
+        st.info(f"{shop}側のキャンセル・返金は、{shop}の画面で行ってください。"
+                "ここで取り消した注文は、次の取込で戻ってきません。")
+    st.caption("間違えても、「注文」画面の「取り消し」から戻せます。")
+    c1, c2 = st.columns(2)
+    if c1.button("取り消す", type="primary", use_container_width=True, key="cancel_yes"):
+        db.cancel_order(o["id"])
+        st.toast(f'{o["customer_name"]}様の注文を取り消しました', icon="✅")
+        st.rerun()
+    if c2.button("やめる", use_container_width=True, key="cancel_no"):
+        st.rerun()
+
+
 @st.dialog("注文を編集")
 def dlg_edit_order(o):
     st.markdown(f'**{o["customer_name"]} 様**　{o["product_name"]}')
@@ -317,8 +340,7 @@ def dlg_edit_order(o):
                             help=f"「商品の設定どおり」のときは {_eff} で送り状を作ります。")
     handover = st.checkbox("手渡し（送り状・配送なし）", value=bool(o.get("handover")),
                            help="直接お渡しする注文。送り状の作成・印刷の対象外になります。")
-    b1, b2 = st.columns(2)
-    if b1.button("保存", type="primary", use_container_width=True):
+    if st.button("保存", type="primary", use_container_width=True):
         db.update_order(o["id"], {
             "qty": int(qty), "ship_date": ship.strftime("%Y/%m/%d"),
             "delivery_date": ddate.strip(), "delivery_time": TIME_CODES[dtime],
@@ -326,9 +348,6 @@ def dlg_edit_order(o):
             "note": note, "handover": 1 if handover else 0,
             "ship_type": SHIP_OPTS[ship_sel],
         })
-        st.rerun()
-    if b2.button("✕ この注文を削除", use_container_width=True):
-        db.delete_order(o["id"])
         st.rerun()
 
 
@@ -920,6 +939,8 @@ def view_home():
                         if st.button("↩ 精米待ちに戻す", key=f'um{o["id"]}', use_container_width=True):
                             db.update_order_status([o["id"]], "pending")
                             st.rerun(scope="fragment")
+                if c3.button("取り消し", key=f'x{o["id"]}', use_container_width=True):
+                    dlg_cancel_order(o)
 
             sender = db.get_setting("sender") or {}
             if not sender.get("name"):
@@ -1014,6 +1035,8 @@ def view_home():
                                          use_container_width=True):
                                 db.update_order_status([o["id"]], "pending")
                                 st.rerun(scope="fragment")
+                    if h2.button("取り消し", key=f'hx{o["id"]}', use_container_width=True):
+                        dlg_cancel_order(o)
                 if st.button(f"🤝 手渡しで完了にする（{len(hand_orders)}件）",
                              use_container_width=True,
                              help="送り状なしで出荷済みにします。BASEの注文は発送完了も送ります。"):
@@ -1211,9 +1234,12 @@ def view_orders():
     if top2.button("＋ 注文追加", use_container_width=True, type="primary"):
         dlg_add_order()
     flt = st.segmented_control(
-        "状態", ["未出荷", "出荷済み", "すべて"], default="未出荷",
+        "状態", ["未出荷", "出荷済み", "すべて", "取り消し"], default="未出荷",
         key="oflt", label_visibility="collapsed",
     ) or "未出荷"
+    if flt == "取り消し":
+        _cancelled_list(q)
+        return
 
     orders = db.list_orders()
     if flt == "未出荷":
@@ -1229,25 +1255,7 @@ def view_orders():
     st.caption(f"{len(orders)} 件")
     shown = _shown_count("ord_n", f"{flt}|{q.strip()}")
     for o in orders[:shown]:
-        # 削除確認中はこの行を確認表示に置き換える
-        if st.session_state.get("del_order") == o["id"]:
-            st.markdown(
-                f'<div class="o-card" style="border-color:#E07A7A66">'
-                f'<span class="o-name">{o["customer_name"]} 様</span> の注文'
-                f'（{o["product_name"]} ×{o["qty"] or 1}）を削除しますか？</div>',
-                unsafe_allow_html=True)
-            d1, d2 = st.columns(2)
-            if d1.button("🗑 削除する", key=f'dy{o["id"]}', type="primary",
-                         use_container_width=True):
-                db.delete_order(o["id"])
-                st.session_state.pop("del_order", None)
-                st.rerun(scope="fragment")
-            if d2.button("やめる", key=f'dn{o["id"]}', use_container_width=True):
-                st.session_state.pop("del_order", None)
-                st.rerun(scope="fragment")
-            continue
-
-        c1, c2 = st.columns([6, 1])
+        c1, c2 = st.columns([6, 1.1])
         meta = f'<div class="o-meta">注文日 {o["order_date"] or "-"}／出荷予定 {o["ship_date"] or "-"}</div>'
         c1.markdown(ui.order_card(o, meta), unsafe_allow_html=True)
         with c2.popover("操作", use_container_width=True):
@@ -1263,10 +1271,42 @@ def view_orders():
                                   "ホーム画面の「送り状を作る」で新しい送り状を発行できます。"):
                     db.update_order(o["id"], {"status": "milled", "tracking_no": ""})
                     st.rerun(scope="fragment")
-            if st.button("🗑 削除", key=f'od{o["id"]}', use_container_width=True):
-                st.session_state["del_order"] = o["id"]
-                st.rerun(scope="fragment")
+            # 出荷済みの取り消しは少ないので、押し間違えないように「操作」の中に置く
+            if o["status"] == "shipped":
+                if st.button("✕ 注文を取り消し", key=f'od{o["id"]}', use_container_width=True):
+                    dlg_cancel_order(o)
+        if o["status"] != "shipped":
+            if c2.button("取り消し", key=f'od{o["id"]}', use_container_width=True):
+                dlg_cancel_order(o)
     _more_buttons("ord_n", shown, len(orders), "件")
+
+
+def _cancelled_list(q: str) -> None:
+    """取り消した注文の一覧。「戻す」で元の状態に戻る。"""
+    items = db.list_cancelled_orders()
+    if q.strip():
+        key = logic.normalize_text(q)
+        items = [x for x in items
+                 if key in logic.normalize_text(x.get("customer_name") or "")
+                 or key in logic.normalize_text(x.get("product_name") or "")]
+    st.caption(f"{len(items)} 件　（精米量・売上・在庫には数えません）")
+    shown = _shown_count("cxl_n", q.strip())
+    for x in items[:shown]:
+        c1, c2 = st.columns([6, 1.1])
+        c1.markdown(
+            f'<div class="o-card"><span class="o-name">{x.get("customer_name", "")} 様</span>'
+            f'<div class="o-line">{x.get("product_name", "")} × {x.get("qty") or 1}</div>'
+            f'<div class="o-meta">注文日 {x.get("order_date") or "-"}／'
+            f'取り消し {str(x.get("cancelled_at", ""))[:10].replace("-", "/")}</div></div>',
+            unsafe_allow_html=True)
+        if c2.button("↩ 戻す", key=f'rs{x.get("cancelled_at")}', use_container_width=True):
+            err = db.restore_order(x["cancelled_at"])
+            if err:
+                st.error(err)
+            else:
+                st.toast("注文を元に戻しました", icon="✅")
+                st.rerun(scope="fragment")
+    _more_buttons("cxl_n", shown, len(items), "件")
 
 
 # ===========================================================================
@@ -1304,6 +1344,7 @@ def view_customers():
     for o in logic.countable_orders(all_orders):
         order_counts[o["customer_id"]] = order_counts.get(o["customer_id"], 0) + 1
     has_rows = {o["customer_id"] for o in all_orders}     # 削除できるのは記録が1件も無いお客様だけ
+    has_rows |= {o.get("customer_id") for o in db.list_cancelled_orders()}
 
     st.caption(f"{len(customers)} 名")
     shown = _shown_count("cust_n", q.strip())

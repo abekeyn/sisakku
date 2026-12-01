@@ -15,6 +15,7 @@ import re
 import unicodedata
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import (Column, Float, Integer, MetaData, String, Table, Text,
                         create_engine, delete, insert, select, text, update)
@@ -648,6 +649,8 @@ def add_order(data: dict) -> int:
 def order_exists(external_id: str) -> bool:
     if not external_id:
         return False
+    if any(o.get("external_id") == external_id for o in list_cancelled_orders()):
+        return True          # 取り消した注文は、BASE等から取り直さない
     with get_engine().connect() as c:
         row = c.execute(
             select(orders.c.id).where(orders.c.external_id == external_id)
@@ -659,6 +662,8 @@ def order_exists_prefix(prefix: str) -> bool:
     """external_id が prefix で始まる注文があるか（BASEの注文単位の取込済み判定）。"""
     if not prefix:
         return False
+    if any((o.get("external_id") or "").startswith(prefix) for o in list_cancelled_orders()):
+        return True
     with get_engine().connect() as c:
         row = c.execute(
             select(orders.c.id).where(orders.c.external_id.like(f"{prefix}%"))
@@ -710,10 +715,64 @@ def update_order(order_id: int, data: dict) -> None:
     clear_cache("orders")
 
 
-def delete_order(order_id: int) -> None:
+# 取り消した注文は orders から外し、控えを settings に残す。
+# 一覧・集計（売上・在庫・精米量）には出ず、「戻す」で元に戻せる。
+CANCELLED_KEY = "cancelled_orders"
+
+
+def list_cancelled_orders() -> list[dict]:
+    """取り消した注文の控え（新しい順）。取込の判定にも使うので、キャッシュは使わない。"""
+    return get_setting_live(CANCELLED_KEY) or []
+
+
+def _cancelled_locked(c) -> tuple[bool, list[dict]]:
+    row = c.execute(select(settings.c.value).where(settings.c.key == CANCELLED_KEY)
+                    .with_for_update()).first()
+    return row is not None, (json.loads(row[0]) if row else [])
+
+
+def _write_cancelled(c, exists: bool, items: list[dict]) -> None:
+    payload = json.dumps(items, ensure_ascii=False)
+    if exists:
+        c.execute(update(settings).where(settings.c.key == CANCELLED_KEY).values(value=payload))
+    else:
+        c.execute(insert(settings).values(key=CANCELLED_KEY, value=payload))
+
+
+def cancel_order(order_id: int) -> None:
+    """注文を取り消す。控えの保存と削除は同じトランザクション（片方だけにならない）。"""
+    sql = text(_ORDER_JOIN_SQL.format(where="WHERE o.id = :id"))
     with get_engine().begin() as c:
+        joined = c.execute(sql, {"id": order_id}).mappings().first()
+        row = c.execute(select(orders).where(orders.c.id == order_id)).mappings().first()
+        if row is None:
+            return
+        entry = dict(row)
+        entry["customer_name"] = joined["customer_name"] if joined else ""
+        entry["product_name"] = joined["product_name"] if joined else ""
+        entry["cancelled_at"] = datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="microseconds")
+        exists, items = _cancelled_locked(c)
+        _write_cancelled(c, exists, [entry] + items)
         c.execute(delete(orders).where(orders.c.id == order_id))
-    clear_cache("orders")
+    clear_cache("orders", "setting:" + CANCELLED_KEY)
+
+
+def restore_order(cancelled_at: str) -> str:
+    """取り消した注文を元に戻す。戻せないときは理由を返す（戻せたら空文字）。"""
+    with get_engine().begin() as c:
+        exists, items = _cancelled_locked(c)
+        entry = next((x for x in items if x.get("cancelled_at") == cancelled_at), None)
+        if entry is None:
+            return "この注文は、すでに戻されています。"
+        if not c.execute(select(customers.c.id).where(customers.c.id == entry["customer_id"])).first():
+            return "お客様の登録が削除されているため、戻せません。"
+        if not c.execute(select(products.c.id).where(products.c.id == entry["product_id"])).first():
+            return "商品の登録が削除されているため、戻せません。"
+        vals = {col.name: entry.get(col.name) for col in orders.columns if col.name != "id"}
+        c.execute(insert(orders).values(**vals))
+        _write_cancelled(c, exists, [x for x in items if x is not entry])
+    clear_cache("orders", "setting:" + CANCELLED_KEY)
+    return ""
 
 
 # ---------------------------------------------------------------------------
