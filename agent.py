@@ -41,6 +41,7 @@ _JOB_TIMEOUTS = {
     "b2_pickup": 240,
     "b2_history": 900,
     "print_pdf": 240,
+    "yamato_invoice": 600,
 }
 _JOBS: dict[str, dict] = {}  # name -> {"proc", "deadline", "result_key", "label"}
 
@@ -308,6 +309,38 @@ def _check_b2_history() -> bool:
     return False
 
 
+def _run_yamato_invoice() -> None:
+    """ヤマトのWeb請求書を取りに行き、デスクトップの『ヤマト請求書』に保存する。"""
+    from lib import yamato_invoice
+    prog = _progress("yamato_invoice_progress")
+    prog(5, "PCで処理を開始しました")
+    result = yamato_invoice.run(progress=prog)
+    prog(100, "完了" if result["ok"] else "失敗")
+    print("ヤマト請求書:", result["summary"], flush=True)
+    db.set_setting("yamato_invoice_result", result)
+
+
+_invoice_next_check = 0.0  # 次に「今月分を取りに行くか」を確認するUNIX時刻
+
+
+def _check_yamato_invoice() -> None:
+    """アプリからの指示があれば実行する。指示がなくても、毎月2日以降に自動で取りに行く。"""
+    global _invoice_next_check
+    req = db.get_setting("yamato_invoice_request")
+    if req and req != db.get_setting("yamato_invoice_handled"):
+        db.set_setting("yamato_invoice_handled", req)
+        _launch_job("yamato_invoice", "--yamato-invoice", "yamato_invoice_result", "ヤマト請求書の取得")
+        return
+    if time.time() < _invoice_next_check:
+        return
+    _invoice_next_check = time.time() + 600
+    if _JOBS:                       # 送り状の発行などと同時にはログインしない
+        return
+    from lib import yamato_invoice
+    if yamato_invoice.is_due(yamato_invoice.load_state(), datetime.now()):
+        _launch_job("yamato_invoice", "--yamato-invoice", "yamato_invoice_result", "ヤマト請求書の取得")
+
+
 def _run_b2_pickup() -> None:
     """ヤマトの集荷依頼を自動で行う。結果をDBに記録。"""
     from lib import b2_fetch
@@ -489,6 +522,9 @@ def main() -> None:
         i = sys.argv.index("--print-pdf")
         _run_print_pdf(sys.argv[i + 1] if len(sys.argv) > i + 1 else "")
         return
+    if "--yamato-invoice" in sys.argv:
+        _run_yamato_invoice()
+        return
     if "--b2-pickup" in sys.argv:
         _run_b2_pickup()
         return
@@ -515,6 +551,7 @@ def main() -> None:
                 _check_print_pdf()
                 _check_b2_pickup()
                 _check_b2_history()
+                _check_yamato_invoice()
                 _poll_jobs()
                 _check_granada_sync()
                 _check_receipt_sync()

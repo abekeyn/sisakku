@@ -4065,6 +4065,26 @@ LEDGER_HELP = """
 """
 
 
+def _yamato_invoice_box() -> None:
+    """ヤマトのWeb請求書：PCの常駐プログラムが毎月自動で保存する。手で取りに行くこともできる。"""
+    state = db.get_setting("yamato_invoice_state") or {}
+    saved = sorted((state.get("saved") or {}).values(), key=lambda x: x["date"], reverse=True)
+    latest = f'　最新 {saved[0]["date"]}締め ¥{saved[0]["amount"]:,}' if saved else ""
+    with st.expander(f"🚚 ヤマトの請求書{latest}"):
+        st.caption("毎月2日以降に、PCの常駐プログラムが新しい請求書を取りに行き、"
+                   "デスクトップの「ヤマト請求書」フォルダに保存します（PCが起動しているとき）。")
+        if state.get("at"):
+            (st.caption if state.get("ok") else st.error)(
+                f'前回（{state["at"][:16].replace("T", " ")}）：{state.get("summary", "")}')
+        if st.button("今すぐ取りに行く", key="yamato_invoice_now", use_container_width=True):
+            _start_agent("yamato_invoice_request", "yamato_invoice_progress", "yamato_invoice_result",
+                         "ヤマト請求書の取得")
+        if saved:
+            st.dataframe([{"締め日": x["date"], "金額（税込）": f'¥{x["amount"]:,}',
+                           "ファイル": x.get("file", "")} for x in saved],
+                         use_container_width=True, hide_index=True)
+
+
 def view_ledger() -> None:
     st.caption("食糧法第48条の帳簿です。届出事業者は帳簿を備え、種類別に①買受数量②販売数量③在庫数量を記載して"
                "3年間保存する義務があります。")
@@ -4425,6 +4445,7 @@ elif view == "請求":
 elif view == "給与":
     view_payroll()
 elif view == "帳簿":
+    _yamato_invoice_box()
     view_ledger()
 elif view == "収支":
     view_costing()
