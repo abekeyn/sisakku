@@ -28,7 +28,7 @@ def now_iso() -> str:
     return datetime.now(JST).isoformat()
 
 from lib import (analytics, base_api, billing, bg, bootstrap, costing, db,
-                 exporter, invoice_pdf, komeful, ledger, logic, payslip, paysheet, postal,
+                 exporter, invoice_pdf, komeful, ledger, logic, payslip, paysheet, postal, print_tray,
                  quick_quote, quote, receipt, seed, shipping, shopify_api, square_pay,
                  stock as stock_mod, stock_ui, ui, yamato)
 
@@ -126,13 +126,77 @@ def _addr_len_hint(addr: str) -> None:
                    "（送り状の項目上限を超えるとB2で修正必要エラーになります）。")
 
 
-def _print_pdf_button(pdf_bytes: bytes, key: str, label: str = "🖨 PCのプリンタで印刷") -> None:
-    """PDFをPCの常駐プログラム経由でEP-810Aへ印刷する（PCとプリンタが起動している必要あり）。"""
+def _print_pdf_button(pdf_bytes: bytes, key: str, label: str = "🖨 PCのプリンタで印刷", *,
+                      tray_id: str = "", filename: str = "") -> None:
+    """PDFをPCの常駐プログラム経由でEP-810Aへ印刷する（PCとプリンタが起動している必要あり）。
+
+    tray_id を渡したA5の書類は「まとめ印刷」にも追加できる（A4横1枚に左右2件）。
+    """
     import base64
-    if st.button(label, key=f"pp_{key}", use_container_width=True,
-                 help="PCの常駐プログラムが、このPDFをプリンタ（EP-810A・白黒）へ送ります。"
-                      "続けて何枚でも押せます（順番に印刷されます）。"):
+    batch = bool(tray_id) and print_tray.is_a5(pdf_bytes)
+    cols = st.columns(2) if batch else [st.container()]
+    if cols[0].button(label, key=f"pp_{key}", use_container_width=True,
+                      help="PCの常駐プログラムが、このPDFをプリンタ（EP-810A・白黒）へ送ります。"
+                           "続けて何枚でも押せます（順番に印刷されます）。"):
         _queue_agent_job("print_pdf", {"b64": base64.b64encode(pdf_bytes).decode()}, "PDFの印刷")
+    if not batch:
+        return
+    tray = print_tray.items()
+    inside = any(x["id"] == tray_id for x in tray)
+    cols[1].button("✓ まとめに追加済み（外す）" if inside else "＋ まとめ印刷に追加",
+                   key=f"tr_{key}", use_container_width=True,
+                   help="2件ずつ、A4横1枚の左右に並べて印刷します",
+                   on_click=_tray_toggle, args=(tray_id, filename, pdf_bytes, inside))
+    if inside and len(tray) >= 2:
+        if st.button(f"🗂 まとめて印刷（{len(tray)}件 → A4 {print_tray.sheets(len(tray))}枚）",
+                     key=f"trgo_{key}", type="primary", use_container_width=True):
+            _print_tray()
+
+
+def _tray_toggle(tray_id: str, filename: str, pdf_bytes: bytes, inside: bool) -> None:
+    if inside:
+        print_tray.remove(tray_id)
+    else:
+        n = print_tray.add(tray_id, filename, pdf_bytes)
+        st.toast(f"まとめ印刷に追加しました（{n}件）", icon="🗂")
+
+
+def _print_tray() -> None:
+    """ためた書類を左右2件ずつのPDFにまとめて、印刷へ送る。"""
+    import base64
+    pdf, count, missing = print_tray.build()
+    if missing:
+        st.toast("削除されたため印刷しない書類があります：" + "、".join(missing), icon="⚠️")
+    if pdf is None:
+        st.warning("印刷できる書類がありません。")
+        return
+    print_tray.mark_sent()
+    _queue_agent_job("print_pdf", {"b64": base64.b64encode(pdf).decode()},
+                     f"まとめ印刷（{count}件・A4 {print_tray.sheets(count)}枚）")
+
+
+def _print_tray_box() -> None:
+    """まとめ印刷にためた書類の一覧（請求画面の上に出す）。"""
+    tray = print_tray.items()
+    if not tray:
+        last = print_tray.last_sent()
+        if last:
+            st.button(f"↩ 直前のまとめ印刷（{len(last)}件）をもう一度ためる", key="tray_restore",
+                      help="紙詰まりなどで印刷できなかったときに使います", on_click=print_tray.restore_last)
+        return
+    with st.container(border=True):
+        st.markdown(f"**🗂 まとめ印刷：{len(tray)}件 → A4 {print_tray.sheets(len(tray))}枚**")
+        for x in tray:
+            c1, c2 = st.columns([5, 1.2])
+            c1.write(x["title"])
+            c2.button("外す", key=f'tray_rm_{x["id"]}', use_container_width=True,
+                      on_click=print_tray.remove, args=(x["id"],))
+        if len(tray) % 2:
+            st.caption("あと1件追加すると、用紙の右半分も使えます。")
+        c1, c2 = st.columns([3, 1.2])
+        if c1.button("🖨 まとめて印刷", key="tray_print", type="primary", use_container_width=True):
+            _print_tray()
+        c2.button("空にする", key="tray_clear", use_container_width=True, on_click=print_tray.clear)
 
 
 def _pdf_preview(b64: str, height: int = 480) -> None:
@@ -1889,7 +1953,7 @@ def _delivery_note_button(key: str, p: dict) -> None:
                   else "品名と数量(kg)だけ記載します。"))
     st.download_button("↓ 納品書PDFをダウンロード / 印刷", pdf, file_name=fname,
                        mime="application/pdf", key=f"dndl_{key}", use_container_width=True)
-    _print_pdf_button(pdf, f"dn_{key}")
+    _print_pdf_button(pdf, f"dn_{key}", tray_id=f"dn:{key}", filename=fname)
     if st.toggle("プレビューを表示", key=f"dnpv_{key}"):
         _pdf_preview(base64.b64encode(pdf).decode())
 
@@ -1910,7 +1974,8 @@ def _receipt_button(key: str, p: dict) -> None:
             st.download_button("↓ 領収書PDFをダウンロード / 印刷", base64.b64decode(r_pdf),
                                file_name=r.get("filename") or "receipt.pdf", mime="application/pdf",
                                key=f"rdl_{key}_{rid}", use_container_width=True)
-            _print_pdf_button(base64.b64decode(r_pdf), f"r_{key}_{rid}")
+            _print_pdf_button(base64.b64decode(r_pdf), f"r_{key}_{rid}", tray_id=f"rcpt:{rid}",
+                              filename=r.get("filename") or "receipt.pdf")
             if st.toggle("プレビューを表示", key=f"rpv_{key}_{rid}"):
                 _pdf_preview(r_pdf)
 
@@ -2321,7 +2386,7 @@ def _render_pending_card(key: str, p: dict) -> None:
         st.download_button("📄 請求書PDFを開く / 保存", pdf, file_name=p["pdf_name"],
                            mime="application/pdf", key=f"dl_{key}",
                            use_container_width=True)
-        _print_pdf_button(pdf, f"i_{key}")
+        _print_pdf_button(pdf, f"i_{key}", tray_id=f"inv:{key}", filename=p["pdf_name"])
         _pdf_preview(p_pdf)
 
         with st.expander("📦 納品書を作る（請求書と同じ内容）"):
@@ -2656,7 +2721,8 @@ def _render_history_item(key: str, p: dict) -> None:
             st.download_button("↓ 請求書PDFをダウンロード / 印刷", base64.b64decode(h_pdf),
                                file_name=p["pdf_name"], mime="application/pdf", key=f"hdl_{key}",
                                use_container_width=True)
-            _print_pdf_button(base64.b64decode(h_pdf), f"h_{key}")
+            _print_pdf_button(base64.b64decode(h_pdf), f"h_{key}", tray_id=f"inv:{key}",
+                              filename=p["pdf_name"])
             if st.toggle("プレビューを表示", key=f"hpv_{key}"):
                 _pdf_preview(h_pdf)
         elif mode == "納品書":
@@ -3030,7 +3096,7 @@ def _paysheet_issue() -> None:
         st.download_button("↓ PDFをダウンロード", d["pdf"], file_name=d["filename"],
                            mime="application/pdf", key="ps_dl",
                            use_container_width=True)
-        _print_pdf_button(d["pdf"], "ps_new")
+        _print_pdf_button(d["pdf"], "ps_new", tray_id=f'ps:{d["filename"]}', filename=d["filename"])
 
     _paysheet_history()
 
@@ -3095,7 +3161,7 @@ def _paysheet_history() -> None:
     st.download_button("↓ 選んだ紙のPDFをダウンロード", pdf, file_name=fname,
                        mime="application/pdf", key="ps_hist_dl",
                        use_container_width=True)
-    _print_pdf_button(pdf, "ps_hist")
+    _print_pdf_button(pdf, "ps_hist", tray_id=f"ps:{fname}", filename=fname)
 
 
 def _month_end(y: int, mo: int) -> date:
@@ -4441,7 +4507,10 @@ elif view == "分析":
 elif view == "見積":
     view_quote()
 elif view == "請求":
+    tray_area = st.container()      # 表示は一番上、処理は請求画面の後（押しても請求先の選択が消えない）
     view_billing()
+    with tray_area:
+        _print_tray_box()
 elif view == "給与":
     view_payroll()
 elif view == "帳簿":
