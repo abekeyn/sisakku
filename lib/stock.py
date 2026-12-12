@@ -211,6 +211,39 @@ def _doc_lines(inv: dict | None, c: dict, item: str, kg: float, cfg: dict) -> li
     return [(v, f, x) for (v, f), x in merged.items()]
 
 
+def covered_order_ids(orders, pendings, clients, cfg, receipts=None) -> set[int]:
+    """請求先の出荷のうち、領収書・請求書で数えるので注文としては数えないものの注文ID。
+
+    出荷日から31日以内に、その請求先の書類（発行済みの領収書・確定済みの請求書）があれば、
+    その出荷は書類で数える（二重計上を防ぐ）。書類がまだ無い出荷は注文のまま数える。
+    在庫・帳簿・収支・分析のすべてで、この同じ判定を使う。
+    """
+    receipts = receipts or {}
+    b2b_ids = {int(c["customer_id"]): c for c in clients if c.get("customer_id")}
+    doc_dates: dict[str, list[date]] = defaultdict(list)
+    for v in receipts.values():
+        dd = ledger.parse_date(v.get("issue_date"))
+        if dd:
+            doc_dates[v.get("client_id")].append(dd)
+    if cfg.get("count_sent_invoices", True):
+        for p in pendings.values():
+            dd = ledger.parse_date(p.get("issue_date"))
+            if p.get("status") == "sent" and dd:
+                doc_dates[p.get("client_id")].append(dd)
+    count_uninv = bool(cfg.get("count_uninvoiced_orders", True))
+    out: set[int] = set()
+    for o in orders:
+        cid = int(o.get("customer_id") or 0)
+        if o.get("status") != "shipped" or cid not in b2b_ids:
+            continue
+        d = _order_date(o)
+        if d is None:
+            continue
+        if not count_uninv or any(0 <= (dd - d).days <= 31 for dd in doc_dates.get(b2b_ids[cid]["id"], ())):
+            out.add(int(o.get("id") or 0))
+    return out
+
+
 def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
     """出庫行（在庫から出たもの）と確保行（未出荷の注文）を作る。
 
@@ -229,19 +262,8 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
     cl_by_id = {c["id"]: c for c in clients}
     b2b_ids = {int(c["customer_id"]): c for c in clients if c.get("customer_id")}
 
-    # 請求先ごとの書類（発行済みの領収書・確定済みの請求書）の日付。出荷日の後31日以内に書類があれば、
-    # その出荷は書類で数えるので、注文は数えない（二重計上を防ぐ）。書類がまだ無い出荷は注文で数える。
-    doc_dates: dict[str, list[date]] = defaultdict(list)
-    for v in receipts.values():
-        dd = ledger.parse_date(v.get("issue_date"))
-        if dd:
-            doc_dates[v.get("client_id")].append(dd)
-    if cfg.get("count_sent_invoices", True):
-        for p in pendings.values():
-            dd = ledger.parse_date(p.get("issue_date"))
-            if p.get("status") == "sent" and dd:
-                doc_dates[p.get("client_id")].append(dd)
-    count_uninv = bool(cfg.get("count_uninvoiced_orders", True))
+    # 請求先の出荷で、書類（領収書・請求書）で数えるもの（注文は数えない）
+    covered_ids = covered_order_ids(orders, pendings, clients, cfg, receipts)
 
     shipped = [o for o in orders if o.get("status") == "shipped"]
     shipped.sort(key=lambda o: (_order_date(o) or date.min, int(o.get("id") or 0)))
@@ -258,10 +280,7 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
         variety = client_variety(b2b_ids.get(cid), o.get("product_name") or "", cfg)
         cname = _clean_name(o.get("customer_name") or "")
         b2b = cid in b2b_ids
-        covered = b2b
-        if b2b and count_uninv:
-            ccl = b2b_ids[cid]["id"]
-            covered = any(0 <= (dd - d).days <= 31 for dd in doc_dates.get(ccl, ()))
+        covered = int(o.get("id") or 0) in covered_ids
         for (rt, fm), kg in parts.items():
             rid = f'o{int(o["id"])}:{fm}'
             out.append({
@@ -275,6 +294,7 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
                          else "注文の記録がある（または出し直した）ヤマトの伝票は数えません" if dup else ""),
                 "product": o.get("product_name") or "",
                 "b2b_client": b2b_ids[cid]["id"] if b2b else "",
+                "ref": ("order", int(o["id"])), "rice_type": rt,
             })
 
     for o in orders:
@@ -318,6 +338,7 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
                 "location": _default_loc(form, cfg, variety), "dup": False,
                 "excluded": f"r{rid}" in excluded, "skip": False, "note": note,
                 "product": item, "b2b_client": c["id"],
+                "ref": ("receipt", rid), "rice_type": ledger.product_rice_type(item, flags),
             })
     # 領収書を発行していない請求先：確定済み（送信・確定した）請求書で数える
     if cfg.get("count_sent_invoices", True):
@@ -345,6 +366,7 @@ def build_movements(orders, pendings, clients, cfg, flags, receipts=None):
                     "location": _default_loc(form, cfg, variety), "dup": False,
                     "excluded": f"i{k}" in excluded, "skip": False,
                     "note": "確定済みの請求書（領収書は未発行）", "product": item, "b2b_client": c["id"],
+                    "ref": ("invoice", k), "rice_type": ledger.product_rice_type(item, flags),
                 })
     out.sort(key=lambda r: (r["date"], r["id"]))
     return out, reserved

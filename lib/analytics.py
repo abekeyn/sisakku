@@ -45,50 +45,6 @@ def order_kg(o) -> float:
 
 
 # ---------------------------------------------------------------------------
-# 領収書の分を売上に含める（出荷した注文だけでは、手渡し・店舗卸が抜けるため）
-# ---------------------------------------------------------------------------
-RECEIPT_PRODUCT = "領収書の分（店舗への手渡しなど）"
-
-
-def with_receipts(orders, receipts: dict, get_client) -> tuple[list[dict], dict]:
-    """注文に、発行済みの領収書の金額を足した「売上の元データ」を返す。
-
-    領収書の日付（発行日）に、領収書の金額で1件として数える。
-    同じ顧客の注文が領収書の当日か前日にあれば、その注文は同じ取引とみなして外し、
-    領収書の金額（実際に受け取った額）に置き換える（二重に数えない）。
-    返り値: (行のリスト, {"件数", "金額", "置換": 置き換えた注文の数})
-    """
-    orders = list(orders)
-    used: set[int] = set()
-    extra: list[dict] = []
-    clients: dict[str, dict] = {}
-    for r in sorted(receipts.values(), key=lambda x: x.get("issue_date") or ""):
-        try:
-            rd = date.fromisoformat(r["issue_date"])
-        except (KeyError, ValueError):
-            continue
-        amount = int(r.get("amount") or 0)
-        if amount <= 0:
-            continue
-        cl = clients.setdefault(r.get("client_id") or "", get_client(r.get("client_id")) or {})
-        cid = int(cl.get("customer_id") or 0)
-        if cid:
-            for i, o in enumerate(orders):
-                if i in used or int(o.get("customer_id") or 0) != cid:
-                    continue
-                d = order_date(o)
-                if d and 0 <= (rd - d).days <= 1:
-                    used.add(i)
-        extra.append({"id": 0, "order_date": rd.isoformat(), "price": amount, "qty": 1,
-                      "product_name": RECEIPT_PRODUCT, "customer_id": cid,
-                      "customer_name": cl.get("name") or "", "needs_milling": False,
-                      "weight_kg": 0, "is_receipt": True})
-    kept = [o for i, o in enumerate(orders) if i not in used]
-    info = {"件数": len(extra), "金額": sum(e["price"] for e in extra), "置換": len(used)}
-    return kept + extra, info
-
-
-# ---------------------------------------------------------------------------
 # 売上ダッシュボード
 # ---------------------------------------------------------------------------
 def monthly_sales(orders) -> list[dict]:

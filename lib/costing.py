@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from lib import analytics, db, ledger, logic
+from lib import db, ledger
 
 SETTINGS_KEY = "costing"
 
@@ -159,10 +159,10 @@ def production(s: dict) -> dict:
 # 年間収支
 # ---------------------------------------------------------------------------
 def sold_volume(orders, start: date, end: date, flags: dict,
-                yield_pct: float) -> dict:
+                yield_pct: float, records: list | None = None) -> dict:
     """年度に販売した量。精米は歩留まりで割り戻して玄米ベースにそろえる。"""
     y = _f(yield_pct, 92.0) / 100 or 0.92
-    rows = ledger.sales_detail(orders, start, end, flags)
+    rows = ledger.sales_detail(orders, start, end, flags, records)
     genmai = sum(r["玄米kg"] for r in rows)
     seimai = sum(r["精米kg"] for r in rows)
     return {
@@ -175,14 +175,14 @@ def sold_volume(orders, start: date, end: date, flags: dict,
     }
 
 
-def annual(orders, start: date, end: date, flags: dict, s: dict) -> dict:
-    """年度の収支。売上は実績、原価は生産原価から按分した概算。"""
+def annual(orders, start: date, end: date, flags: dict, s: dict, records: list | None = None) -> dict:
+    """年度の収支。売上は実績（在庫・帳簿と同じ数え方）、原価は生産原価から按分した概算。"""
+    from . import sales as sales_mod
     prod = production(s)
-    orders = logic.countable_orders(orders)
-    in_range = [o for o in orders
-                if (d := analytics.order_date(o)) and start <= d <= end]
-    sales = sum(analytics.order_amount(o) for o in in_range)
-    vol = sold_volume(orders, start, end, flags, s.get("yield_pct"))
+    records = sales_mod.records(orders=orders, flags=flags) if records is None else records
+    in_range = sales_mod.in_range(records, start, end)
+    sales = sum(r["amount"] for r in in_range)
+    vol = sold_volume(orders, start, end, flags, s.get("yield_pct"), records)
 
     cogs = vol["玄米換算kg"] * prod["原価kg"]
     c_mill = vol["精米kg"] * _f(s.get("milling_per_kg"))
@@ -216,15 +216,15 @@ def annual(orders, start: date, end: date, flags: dict, s: dict) -> dict:
     }
 
 
-def monthly(orders, start: date, end: date) -> list[dict]:
+def monthly(orders, start: date, end: date, records: list | None = None) -> list[dict]:
     """年度内の月別売上。グラフ用に年月の昇順で返す。"""
+    from . import sales as sales_mod
+    records = sales_mod.records(orders=orders) if records is None else records
     buckets: dict[str, dict] = {}
-    for o in logic.countable_orders(orders):
-        d = analytics.order_date(o)
-        if not d or not (start <= d <= end):
-            continue
+    for r in sales_mod.in_range(records, start, end):
+        d = r["date"]
         k = f"{d.year}-{d.month:02d}"
         b = buckets.setdefault(k, {"年月": k, "売上": 0.0, "件数": 0})
-        b["売上"] += analytics.order_amount(o)
+        b["売上"] += r["amount"]
         b["件数"] += 1
     return sorted(buckets.values(), key=lambda x: x["年月"])

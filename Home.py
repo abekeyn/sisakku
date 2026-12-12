@@ -27,7 +27,7 @@ def today() -> date:
 def now_iso() -> str:
     return datetime.now(JST).isoformat()
 
-from lib import (analytics, base_api, billing, bg, bootstrap, costing, db,
+from lib import (analytics, base_api, billing, bg, bootstrap, costing, db, sales,
                  exporter, invoice_pdf, komeful, ledger, logic, payslip, paysheet, postal, print_tray,
                  quick_quote, quote, receipt, seed, shipping, shopify_api, square_pay,
                  stock as stock_mod, stock_ui, ui, yamato)
@@ -1809,16 +1809,10 @@ def view_analytics():
     with tab_sales:
         if not any(p.get("price") for p in db.list_products(active_only=False)):
             st.info("売上金額を出すには、設定 → 商品 で各商品の『単価(円)』を入力してください。")
-        sales_orders = orders
-        if st.toggle("発行済みの領収書の分も売上に含める", value=True, key="an_with_receipts",
-                     help="出荷した注文に加えて、領収書を発行した取引（店舗への手渡しなど）を売上に数えます。"):
-            sales_orders, rinfo = analytics.with_receipts(
-                orders, db.get_setting(billing.RECEIPTS_KEY) or {}, billing.get_client)
-            st.caption(f"領収書 {rinfo['件数']}件（¥{rinfo['金額']:,}）を含みます。"
-                       + (f"同じ日の出荷注文 {rinfo['置換']}件は、領収書の金額に置き換えています。"
-                          if rinfo["置換"] else ""))
-        else:
-            st.caption("出荷した注文だけの売上です。")
+        sales_orders = sales.as_order_rows(sales.records())
+        st.caption("売上＝消費者向けの出荷（商品の単価×個数）＋店舗・請求先への納品"
+                   "（発行済みの領収書、領収書の無いものは確定済みの請求書の金額）。"
+                   "在庫・帳簿・収支と同じ数え方で、同じ納品を二重には数えません。")
         months = analytics.monthly_sales(sales_orders)
         years = analytics.yearly_sales(sales_orders)
         if not months:
@@ -1844,7 +1838,7 @@ def view_analytics():
                         unsafe_allow_html=True)
             k2.markdown(ui.kpi("全期間の売上", f"{total:,.0f}", f"累計 {ocount:,} 件", yen=True),
                         unsafe_allow_html=True)
-            k3.markdown(ui.kpi("平均購入額", f"{avg:,.0f}", "1注文あたり", yen=True),
+            k3.markdown(ui.kpi("平均購入額", f"{avg:,.0f}", "1件あたり", yen=True),
                         unsafe_allow_html=True)
 
             st.write("")
@@ -4031,9 +4025,9 @@ def _ledger_classify(start: date, end: date) -> None:
     st.divider()
     ui.section("無償譲渡の注文",
                "贈答・サンプルなど代金を受け取っていない分。20精米トンの判定に含めません（Q&A A4）。")
-    details = ledger.sales_detail(db.list_orders(), start, end, flags)
+    details = [r for r in ledger.sales_detail(db.list_orders(), start, end, flags) if r["注文ID"]]
     if not details:
-        st.caption("この期間の販売はありません。")
+        st.caption("この期間の注文はありません。")
         return
     free = set(flags.get("free_orders") or [])
     fdf = pd.DataFrame([{
@@ -4072,7 +4066,8 @@ LEDGER_HELP = """
 あります（食糧法第48条。付けていない・嘘を書いた・捨てたは20万円以下の過料）。
 その帳簿をこの画面で作ります。
 
-**販売した分は入力不要です。**「注文」に入っているデータから自動で集計されます。
+**販売した分は入力不要です。** 消費者向けは「注文」の出荷、店舗・請求先への納品は
+発行済みの領収書（無ければ確定済みの請求書）から自動で集計されます（在庫画面と同じ数え方）。
 入力が要るのは、注文データでは分からない **仕入・収穫・精米・棚卸** の4つだけです。
 
 ---
@@ -4368,11 +4363,13 @@ def _costing_annual(s: dict) -> None:
                       format_func=ledger.fy_label, key="cst_fy")
     start, end = ledger.fy_range(fy)
     st.caption(f"{start:%Y/%m/%d} 〜 {end:%Y/%m/%d}　"
-               "売上は注文の実績、原価は『生産原価』タブの単価から按分した概算です。")
+               "売上・販売量は在庫・帳簿と同じ数え方の実績（店舗・請求先は領収書・請求書）、"
+               "原価は『生産原価』タブの単価から按分した概算です。")
 
     orders = db.list_orders()
     flags = ledger.load_flags()
-    a = costing.annual(orders, start, end, flags, s)
+    recs = sales.records(orders=orders, flags=flags)
+    a = costing.annual(orders, start, end, flags, s, recs)
     p = a["生産"]
 
     if p["原価kg"] <= 0:
@@ -4431,7 +4428,7 @@ def _costing_annual(s: dict) -> None:
             done = min(1.0, sold / a["損益分岐kg"])
             st.progress(done, text=f"損益分岐まで {done * 100:.0f}%")
 
-    mrows = costing.monthly(orders, start, end)
+    mrows = costing.monthly(orders, start, end, recs)
     if mrows:
         ui.section("月別の売上")
         st.altair_chart(_sales_bar_chart(mrows), use_container_width=True)

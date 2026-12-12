@@ -23,7 +23,7 @@ import io
 import re
 from datetime import date, datetime, timedelta, timezone
 
-from . import db, logic
+from . import db
 
 JST = timezone(timedelta(hours=9))
 
@@ -191,35 +191,37 @@ def seimai_equiv(genmai_kg: float, seimai_kg: float) -> float:
     return genmai_kg * GENMAI_TO_SEIMAI + seimai_kg
 
 
-def sales_detail(orders, start: date, end: date, flags: dict) -> list[dict]:
-    """期間内の販売明細（1注文1行）。日付の取れない注文は除く。"""
+def sales_detail(orders, start: date, end: date, flags: dict, records: list | None = None) -> list[dict]:
+    """期間内の販売明細（1件1行）。
+
+    在庫・収支・分析と同じ数え方（lib/sales）：消費者向けは出荷確定した注文、
+    請求先（店舗など）への納品は発行済みの領収書・確定済みの請求書で数える。
+    """
+    if records is None:
+        from . import sales
+        records = sales.records(orders=orders, flags=flags)
     rows = []
-    for o in logic.countable_orders(orders):
-        d = parse_date(o.get("order_date")) or parse_date(o.get("ship_date")) \
-            or parse_date(o.get("created_at"))
-        if d is None or not (start <= d <= end):
+    for r in records:
+        d = r["date"]
+        genmai, seimai = r["genmai_kg"], r["seimai_kg"]
+        if not (start <= d <= end) or genmai + seimai <= 0:
             continue
-        parts, needs_check = split_order(o, flags)
-        if not parts:
-            continue
-        rt = next(iter(parts))[0]
-        genmai = sum(v for (r, f), v in parts.items() if f == "玄米")
-        seimai = sum(v for (r, f), v in parts.items() if f == "精米")
-        excl = exclusion_reason(o, flags)
+        excl = exclusion_reason({"id": r["order_id"], "customer_id": r["customer_id"]}, flags)
         rows.append({
-            "注文ID": int(o.get("id") or 0),
-            "顧客ID": int(o.get("customer_id") or 0),
+            "注文ID": int(r["order_id"] or 0),
+            "顧客ID": int(r["customer_id"] or 0),
+            "元": r["source"],
             "日付": d,
-            "顧客": o.get("customer_name") or "",
-            "商品": o.get("product_name") or "",
-            "個数": int(o.get("qty") or 1),
-            "うるち/もち": rt,
+            "顧客": r["customer"],
+            "商品": r["product"],
+            "個数": int(r["qty"] or 1),
+            "うるち/もち": r["rice_type"],
             "玄米kg": round(float(genmai), 2),
             "精米kg": round(float(seimai), 2),
             "精米換算kg": round(seimai_equiv(genmai, seimai), 2),
             "20トン判定": "除外" if excl else "対象",
             "除外理由": excl,
-            "要確認": needs_check,
+            "要確認": r["needs_check"],
         })
     rows.sort(key=lambda r: (r["日付"], r["注文ID"]))
     return rows
