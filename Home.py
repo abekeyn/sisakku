@@ -1809,8 +1809,18 @@ def view_analytics():
     with tab_sales:
         if not any(p.get("price") for p in db.list_products(active_only=False)):
             st.info("売上金額を出すには、設定 → 商品 で各商品の『単価(円)』を入力してください。")
-        months = analytics.monthly_sales(orders)
-        years = analytics.yearly_sales(orders)
+        sales_orders = orders
+        if st.toggle("発行済みの領収書の分も売上に含める", value=True, key="an_with_receipts",
+                     help="出荷した注文に加えて、領収書を発行した取引（店舗への手渡しなど）を売上に数えます。"):
+            sales_orders, rinfo = analytics.with_receipts(
+                orders, db.get_setting(billing.RECEIPTS_KEY) or {}, billing.get_client)
+            st.caption(f"領収書 {rinfo['件数']}件（¥{rinfo['金額']:,}）を含みます。"
+                       + (f"同じ日の出荷注文 {rinfo['置換']}件は、領収書の金額に置き換えています。"
+                          if rinfo["置換"] else ""))
+        else:
+            st.caption("出荷した注文だけの売上です。")
+        months = analytics.monthly_sales(sales_orders)
+        years = analytics.yearly_sales(sales_orders)
         if not months:
             st.caption("まだ集計できる注文がありません。")
         else:
@@ -1856,8 +1866,8 @@ def view_analytics():
                 st.dataframe(tbl, use_container_width=True, hide_index=True)
 
             ui.section("商品別の売上")
-            psales = analytics.product_sales(orders if ysel == "すべて"
-                                              else [o for o in orders
+            psales = analytics.product_sales(sales_orders if ysel == "すべて"
+                                              else [o for o in sales_orders
                                                     if (d := analytics.order_date(o)) and d.year == int(ysel)])
             if psales:
                 st.altair_chart(_product_bar_chart(psales), use_container_width=True)
