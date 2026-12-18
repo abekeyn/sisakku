@@ -612,10 +612,12 @@ def _auto_sync_history():
     st.session_state["_hist_auto_done"] = True
     if db.get_setting("b2_history_auto_date") == today().isoformat():
         return  # 今日はもう自動取得を指示済み
-    db.set_setting("b2_history_auto_date", today().isoformat())
-    db.set_setting("b2_history_result", {"pending": True})
-    db.set_setting("b2_history_progress", {"pct": 1, "step": "ログイン時の自動取得"})
-    db.set_setting("b2_history_request", now_iso())
+    db.set_settings({
+        "b2_history_auto_date": today().isoformat(),
+        "b2_history_result": {"pending": True},
+        "b2_history_progress": {"pct": 1, "step": "ログイン時の自動取得"},
+        "b2_history_request": now_iso(),
+    })
     st.toast("発送履歴をヤマトから自動取得します（PC起動時・数分で顧客に反映）", icon="📥")
 
 

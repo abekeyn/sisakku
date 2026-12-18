@@ -848,6 +848,8 @@ def require_login() -> None:
             else:
                 st.error("パスワードが違います。")
     _login_transition()
+    from . import bootstrap
+    bootstrap.warm_up(_PREFETCH_KEYS)     # パスワードを入れている間に、ホームのデータを読んでおく
     st.stop()
 
 
@@ -1218,7 +1220,7 @@ def _boot_overlay(fade: bool = True) -> None:
     img = f'<img src="data:image/png;base64,{logo}" alt=""/>' if logo else ""
     # ロゴを不透明のまましっかり見せ、最後にサッと消す（ゆっくり溶けると
     # 背後のログイン画面がうっすら透けて見えるため、重なりを最小化する）。
-    fade_rule = "animation: bootFade .2s ease 1.4s forwards;" if fade else ""
+    fade_rule = "animation: bootFade .2s ease .4s forwards;" if fade else ""
     div_style = ("" if fade else
                  ' style="animation:none!important;opacity:1!important;visibility:visible!important"')
     html = (_BOOT_TEMPLATE.replace("__FADE__", fade_rule)
@@ -1373,7 +1375,7 @@ def _scroll_diag() -> None:
 # 画面を開くと読む小さな設定。1件ずつ読むと、クラウド(米国)とDB(ソウル)の往復が件数ぶんかかる。
 _PREFETCH_KEYS = (
     "nav_order", "billing_clients", "stock_config", "ledger_flags", "sender", "seeded",
-    "b2_fetch_result", "b2_history_result", "b2_pickup_result", "b2_pickup_options", "last_shipped_count",
+    "b2_fetch_result", "b2_history_result", "b2_history_auto_date", "b2_print_result", "b2_pickup_result", "b2_pickup_options", "last_shipped_count",
     "costing", "quick_quote_prices", "quote_last_doc_no", "quote_show_tax", "quote_mail_tmpl", "quote_folder",
     "paysheet_history", "billing_sent_history", "payroll_employees", "payroll_employer", "payroll_folder",
     "base_config", "shopify_config", "mail_config", "print_email", "dispatch_message", "yamato_config",

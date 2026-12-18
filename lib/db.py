@@ -213,7 +213,20 @@ class _reading:
                 c.close()
 
 
+def _schema_ready() -> bool:
+    """必要な表と列が全部そろっているか（1回の問い合わせで調べる）。"""
+    if get_engine().dialect.name != "postgresql":
+        return False
+    rows = _reading().execute(text(
+        "SELECT table_name, column_name FROM information_schema.columns "
+        "WHERE table_schema = current_schema()")).all()
+    have = {(r[0], r[1]) for r in rows}
+    return all((t.name, c.name) in have for t in metadata.sorted_tables for c in t.columns)
+
+
 def init_db() -> None:
+    if _schema_ready():
+        return              # そろっていれば、下の確認（約40往復）は要らない
     engine = get_engine()
     metadata.create_all(engine)
     # マイグレーション：既存テーブルに不足カラムがあれば追加
@@ -537,6 +550,22 @@ def set_setting(key: str, value) -> None:
         _prime_cache("_get_setting_raw_big", (key,), "setting:" + key, payload, 60)
     else:
         _prime_cache("_get_setting_raw", (key,), "setting:" + key, payload, 120)
+
+
+def set_settings(values: dict) -> None:
+    """小さな設定をまとめて1回で保存する（全部保存されるか、全部されないか）。"""
+    if _BIG_SETTING_KEYS & set(values):
+        raise ValueError("大きな設定は set_setting で1件ずつ保存してください")
+    payload = {k: json.dumps(v, ensure_ascii=False) for k, v in values.items()}
+    with get_engine().begin() as c:
+        have = {r[0] for r in c.execute(select(settings.c.key).where(settings.c.key.in_(list(payload))))}
+        for k, v in payload.items():
+            if k in have:
+                c.execute(update(settings).where(settings.c.key == k).values(value=v))
+            else:
+                c.execute(insert(settings).values(key=k, value=v))
+    for k, v in payload.items():
+        _prime_cache("_get_setting_raw", (k,), "setting:" + k, v, 120)
 
 
 # ---------------------------------------------------------------------------
