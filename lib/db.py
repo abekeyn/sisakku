@@ -12,13 +12,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import unicodedata
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (Column, Float, Integer, MetaData, String, Table, Text,
-                        create_engine, delete, insert, select, text, update)
+                        create_engine, delete, event, exc, insert, select, text, update)
 from sqlalchemy.engine import Engine
 
 from . import config
@@ -138,10 +139,12 @@ def get_engine() -> Engine:
     if url:
         _engine = create_engine(
             _normalize_url(url),
-            pool_pre_ping=True,   # 切れた接続を自動回復（安定性）
             pool_recycle=1800,    # 30分で接続を再生成
-            pool_size=5, max_overflow=5,
+            # Supabaseの同時接続は、クラウド・PC常駐・その子プロセスの全部を合わせて15本まで。
+            # 超えるとエラーで画面が落ちるので、1つのプロセスは6本までにする（足りなければ空くのを待つ）。
+            pool_size=3, max_overflow=3,
         )
+        _ping_before_write(_engine)
     else:
         DATA_DIR.mkdir(exist_ok=True)
         _engine = create_engine(
@@ -149,6 +152,65 @@ def get_engine() -> Engine:
             connect_args={"check_same_thread": False},
         )
     return _engine
+
+
+# ---------------------------------------------------------------------------
+# 通信の往復を減らす（DBまで遠いので、1往復ごとに待ち時間になる）
+# 普通に読むと「接続の確認・BEGIN・SELECT・ROLLBACK」の4往復かかる。読むだけの処理は
+# 自動コミットでSELECTの1往復だけにし、接続が切れていたら新しい接続で1回だけ読み直す。
+# 書き込みは二重に実行できないので、これまでどおり毎回、接続を確認してから行う。
+# ---------------------------------------------------------------------------
+_READING = threading.local()
+
+
+def _ping_before_write(engine: Engine) -> None:
+    """接続を使う前に、切れていないか確かめる（_reading の読み込みと、作りたての接続は除く）。"""
+    @event.listens_for(engine, "connect")
+    def _on_connect(_dbapi_con, record):
+        record.info["fresh"] = True
+
+    @event.listens_for(engine, "checkout")
+    def _on_checkout(dbapi_con, record, _proxy):
+        if dbapi_con.closed:                            # 切れていると分かっている（通信なしで判定）
+            raise exc.InvalidatePoolError()
+        if record.info.pop("fresh", False) or getattr(_READING, "on", False):
+            return
+        try:
+            engine.dialect.do_ping(dbapi_con)
+        except engine.dialect.loaded_dbapi.Error as e:
+            raise exc.InvalidatePoolError() from e      # 溜めてある接続を捨てて、つなぎ直す
+
+
+class _reading:
+    """SELECT専用の接続。`with _reading() as c: c.execute(...)` の形で使う。"""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def execute(self, stmt, params=None):
+        eng = get_engine()
+        if eng.dialect.name != "postgresql":
+            with eng.connect() as c:
+                return c.execute(stmt, params).freeze()()
+        eng = eng.execution_options(isolation_level="AUTOCOMMIT")     # 接続の置き場は元と共通
+        for last in (False, True):
+            _READING.on = not last      # 読み直すときは、接続を確かめてから使う
+            try:
+                c = eng.connect()
+            finally:
+                _READING.on = False
+            try:
+                return c.execute(stmt, params).freeze()()
+            except (exc.OperationalError, exc.InterfaceError):      # 通信の失敗（SQLの誤りは含まない）
+                if not c.invalidated:
+                    c.invalidate()      # この接続は使い回さない
+                if last:
+                    raise
+            finally:
+                c.close()
 
 
 def init_db() -> None:
@@ -264,7 +326,7 @@ def _prime_cache(fn_name: str, args: tuple, tag: str, value, ttl: int) -> None:
 # ---------------------------------------------------------------------------
 @_cacheable(ttl=120, tag=lambda key: "setting:" + key)
 def _get_setting_raw(key: str):
-    with get_engine().connect() as c:
+    with _reading() as c:
         row = c.execute(select(settings.c.value).where(settings.c.key == key)).first()
     return None if row is None else row[0]
 
@@ -282,7 +344,7 @@ def _get_setting_raw_big(key: str):
     last = _BIG_LAST.get(key)
     if last is not None and get_engine().dialect.name == "postgresql" and get_setting_digest(key) == last[0]:
         return last[1]          # 数MBを取り直さず、指紋(数十バイト)の確認だけで済ませる
-    with get_engine().connect() as c:
+    with _reading() as c:
         row = c.execute(select(settings.c.value).where(settings.c.key == key)).first()
     raw = None if row is None else row[0]
     if raw is None:
@@ -308,7 +370,7 @@ def prefetch_settings(keys) -> None:
                 missing[k] = _VERS.get("setting:" + k, 0)
     if len(missing) < 2:
         return
-    with get_engine().connect() as c:
+    with _reading() as c:
         rows = c.execute(select(settings.c.key, settings.c.value)
                          .where(settings.c.key.in_(list(missing)))).all()
     found = {r[0]: r[1] for r in rows}
@@ -330,7 +392,7 @@ def get_setting(key: str, default=None):
 
 def get_setting_live(key: str, default=None):
     """キャッシュを使わず最新値を読む（進捗バーのポーリング用）。"""
-    with get_engine().connect() as c:
+    with _reading() as c:
         row = c.execute(select(settings.c.value).where(settings.c.key == key)).first()
     if row is None:
         return default
@@ -344,7 +406,7 @@ def get_setting_digest(key: str):
     """設定の中身の指紋（値は転送しない）。大きな設定が変わったかだけを軽く調べる用。
     無ければ None。PostgreSQLはサーバー側でmd5を計算するので、通信は数十バイトで済む。"""
     eng = get_engine()
-    with eng.connect() as c:
+    with _reading() as c:
         if eng.dialect.name == "postgresql":
             row = c.execute(text("SELECT md5(value) FROM settings WHERE key = :k"),
                             {"k": key}).first()
@@ -363,7 +425,7 @@ def list_setting_keys(prefix: str) -> list[str]:
     """prefix で始まる設定のキー一覧（値は読まない）。キャッシュは使わない。"""
     bs = chr(92)
     like = prefix.replace(bs, bs * 2).replace("%", bs + "%").replace("_", bs + "_") + "%"
-    with get_engine().connect() as c:
+    with _reading() as c:
         rows = c.execute(select(settings.c.key).where(settings.c.key.like(like, escape=bs))).all()
     return [r[0] for r in rows]
 
@@ -393,7 +455,7 @@ def _remember_doc(ref: str, b64: str) -> None:
 
 
 def _read_docs(refs: list) -> dict:
-    with get_engine().connect() as c:
+    with _reading() as c:
         rows = c.execute(select(settings.c.key, settings.c.value).where(settings.c.key.in_(refs))).all()
     return {r[0]: json.loads(r[1]) for r in rows}
 
@@ -403,7 +465,7 @@ def put_docs(b64s) -> None:
     docs = {doc_ref(b): b for b in b64s}
     if not docs:
         return
-    with get_engine().connect() as c:
+    with _reading() as c:
         have = {r[0] for r in c.execute(select(settings.c.key).where(settings.c.key.in_(list(docs)))).all()}
     new = [ref for ref in docs if ref not in have]
     if not new:
@@ -486,19 +548,19 @@ _CUST_FIELDS = ("name", "kana", "tel", "zip", "address", "address2",
 
 @_cacheable(ttl=120, tag="customers")
 def list_customers():
-    with get_engine().connect() as c:
+    with _reading() as c:
         rows = c.execute(select(customers).order_by(customers.c.name)).mappings().all()
     return [dict(r) for r in rows]
 
 
 def get_customer(cid: int):
-    with get_engine().connect() as c:
+    with _reading() as c:
         row = c.execute(select(customers).where(customers.c.id == cid)).mappings().first()
     return dict(row) if row else None
 
 
 def find_customer(name: str, address: str):
-    with get_engine().connect() as c:
+    with _reading() as c:
         row = c.execute(
             select(customers).where(customers.c.name == name,
                                     customers.c.address == address)
@@ -598,13 +660,13 @@ def list_products(active_only: bool = True):
     if active_only:
         q = q.where(products.c.active == 1)
     q = q.order_by(products.c.sort_order, products.c.id)
-    with get_engine().connect() as c:
+    with _reading() as c:
         rows = c.execute(q).mappings().all()
     return [dict(r) for r in rows]
 
 
 def get_product(pid: int):
-    with get_engine().connect() as c:
+    with _reading() as c:
         row = c.execute(select(products).where(products.c.id == pid)).mappings().first()
     return dict(row) if row else None
 
@@ -651,7 +713,7 @@ def order_exists(external_id: str) -> bool:
         return False
     if any(o.get("external_id") == external_id for o in list_cancelled_orders()):
         return True          # 取り消した注文は、BASE等から取り直さない
-    with get_engine().connect() as c:
+    with _reading() as c:
         row = c.execute(
             select(orders.c.id).where(orders.c.external_id == external_id)
         ).first()
@@ -664,7 +726,7 @@ def order_exists_prefix(prefix: str) -> bool:
         return False
     if any((o.get("external_id") or "").startswith(prefix) for o in list_cancelled_orders()):
         return True
-    with get_engine().connect() as c:
+    with _reading() as c:
         row = c.execute(
             select(orders.c.id).where(orders.c.external_id.like(f"{prefix}%"))
         ).first()
@@ -690,7 +752,7 @@ def list_orders(status: str | None = None):
     where = "WHERE o.status = :status" if status else ""
     sql = text(_ORDER_JOIN_SQL.format(where=where))
     params = {"status": status} if status else {}
-    with get_engine().connect() as c:
+    with _reading() as c:
         rows = c.execute(sql, params).mappings().all()
     return [dict(r) for r in rows]
 
@@ -785,7 +847,7 @@ _LEDGER_FIELDS = ("entry_date", "kind", "rice_type", "form",
 
 @_cacheable(ttl=45, tag="ledger")
 def list_ledger_entries():
-    with get_engine().connect() as c:
+    with _reading() as c:
         rows = c.execute(
             select(ledger_entries).order_by(ledger_entries.c.entry_date,
                                             ledger_entries.c.id)
@@ -837,7 +899,7 @@ def list_export_jobs(status: str | None = None):
     if status:
         q = q.where(export_jobs.c.status == status)
     q = q.order_by(export_jobs.c.id.desc())
-    with get_engine().connect() as c:
+    with _reading() as c:
         return c.execute(q).mappings().all()
 
 
