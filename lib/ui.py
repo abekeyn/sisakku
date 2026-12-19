@@ -613,7 +613,8 @@ def _inject_pwa() -> None:
             var m = cfg.manifest;
             m.icons.forEach(function (i) { i.src = cfg.icon; });
             var base = loc.origin + loc.pathname;
-            m.start_url = base;
+            // 埋め込み表示（右下のStreamlitのアイコンが出ない表示）で追加したら、次もその表示で開く
+            m.start_url = base + (/[?&]embed=true(&|$)/.test(loc.search || '') ? '?embed=true' : '');
             m.scope = base;
             var href;
             try {
