@@ -11,6 +11,7 @@
 """
 import os
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import altair as alt
@@ -520,13 +521,12 @@ def dlg_confirm_shipment():
 # 🏠 ホーム（今日やること）
 # ===========================================================================
 def _run_bg(label: str, fn, *args, lock_name: str = "", kind: str = "") -> str:
-    """重い処理を裏で実行し、画面はすぐ次の操作に進める。結果は画面上部の「実行中のタスク」に出る。
+    """重い処理を裏で実行し、画面はすぐ次の操作に進める。進み具合と結果は画面右下の通知に出る。
 
     fn は st.* に触れず、(成功か, メッセージ) を返すこと。同じ lock_name のタスクは順番に、
     違うもの同士は同時に動く。
     """
     tid = bg.submit(label, fn, *args, lock_name=lock_name, kind=kind)
-    st.toast(f"{label}：裏で処理を始めました。続けて操作できます", icon="⏳")
     st.rerun()
     return tid
 
@@ -540,7 +540,7 @@ def _agent_watch(req_key: str, prog_key: str, res_key: str, title: str, tid: str
 def _start_agent(req_key, prog_key, res_key, title, payload_key=None, payload=None):
     """PC常駐エージェントに作業を指示する（B2取得・集荷依頼など、1つずつ動かす処理）。
 
-    DBへの書き込み（数回の往復で遅い）は裏で行い、画面はすぐ戻る。進捗は画面上部に出る。
+    DBへの書き込み（数回の往復で遅い）は裏で行い、画面はすぐ戻る。進捗は画面右下の通知に出る。
     """
     def _send():
         db.set_setting(res_key, {"pending": True})
@@ -598,7 +598,6 @@ def _cloud_issue_and_print(csv_fn, label: str = "") -> None:
         return False, f"送り状は発行されましたが、プリンタへのメール送信に失敗しました：{mmsg}"
 
     holder["tid"] = bg.submit(f"クラウドで{label}の送り状を発行・印刷", _task)
-    st.toast("クラウドで発行・印刷を裏で始めました。続けて操作できます", icon="⏳")
     st.rerun()
 
 
@@ -619,7 +618,7 @@ def _auto_sync_history():
         "b2_history_progress": {"pct": 1, "step": "ログイン時の自動取得"},
         "b2_history_request": now_iso(),
     })
-    st.toast("発送履歴をヤマトから自動取得します（PC起動時・数分で顧客に反映）", icon="📥")
+    _note_history("発送履歴の自動取得", "ヤマトから取得します（PC起動時・数分で顧客に反映）", "ok")
 
 
 def _backup_notice() -> None:
@@ -634,12 +633,38 @@ def _backup_notice() -> None:
                    "PCがついているのに続く場合は、控えの仕組みの点検が必要です。")
 
 
+_NOTICE_SEC = 10        # 完了の知らせを出しておく秒数（失敗・要確認は閉じるまで残す）
+_NOTICE_HEED = ("⚠", "失敗", "エラー", "できません", "できなかった", "ありませんでした", "未完了", "スキップ", "届きません")
+
+
+def _notice_state(ok: bool, msg: str) -> str:
+    """完了でも、中に確認が必要なことが書いてあれば warn（自動では消さない）。"""
+    return "ng" if not ok else ("warn" if any(w in (msg or "") for w in _NOTICE_HEED) else "ok")
+
+
+def _note_history(title: str, msg: str, state: str) -> None:
+    """自動で消えた通知も、メニューの「最近の通知」で読み返せるように残す。"""
+    hist: list = st.session_state.setdefault("notice_hist", [])
+    hist.insert(0, {"at": datetime.now(JST).strftime("%H:%M"), "title": title, "msg": msg, "state": state})
+    del hist[30:]
+
+
+@st.dialog("最近の通知")
+def _dlg_notices() -> None:
+    for n in st.session_state.get("notice_hist") or []:
+        st.html(ui.notice_html(n["state"], f'{n["at"]}　{n["title"]}', n["msg"]))
+
+
+def _notice_menu() -> None:
+    if st.session_state.get("notice_hist") and st.sidebar.button("最近の通知", use_container_width=True):
+        _dlg_notices()
+
+
 def _agent_progress_body():
     """裏で動いている処理（アプリ内のタスク・PCへの依頼）の進み具合と結果を出す（本体）。
 
-    画面の左下に固定して出す（ページの流れの外）。出たり消えたり伸び縮みしても、ページ全体の
-    高さが変わらないので、スクロール位置がずれない（以前は画面上部に挟まっていて、通知が
-    出入りするたびに下のページ全体が上下に動き、スクロールが止まったように感じられた）。
+    画面の右下に固定して、1件1行で小さく出す（ページの流れの外）。出たり消えたり伸び縮みしても、
+    ページ全体の高さが変わらないので、スクロール位置がずれない。
     """
     with st.container(key="agent_prog"):
         _agent_progress_inner()
@@ -649,13 +674,20 @@ def _agent_progress_inner():
     finished = False
     watches: dict = st.session_state.get("agent_watches") or {}
     last: dict = st.session_state.setdefault("agent_last", {})
+    running: list[tuple] = []          # (見出し, 今していること, 進み具合%)
+
+    def _agent_done(rk: str, title: str, res: dict) -> None:
+        watches.pop(rk, None)
+        last[rk] = {"title": title, "res": res, "ts": time.time()}
+        msg = res.get("summary") or ("" if res.get("ok") else "理由が記録されていません。")
+        _note_history(title, msg, _notice_state(bool(res.get("ok")), msg))
+
     # ---- PC常駐エージェントへ依頼した仕事 ----
     for rk, w in list(watches.items()):
         tid = w.get("tid")
         mine = next((t for t in bg.snapshot() if t["id"] == tid), None) if tid else None
         if mine and mine["status"] in ("queued", "running"):
-            st.markdown(f'<div class="prog-title">⏳ {w["title"]}：PCへ指示を送っています…</div>',
-                        unsafe_allow_html=True)
+            running.append((w["title"], "PCへ送信中", None))
             continue
         if mine and mine["status"] == "error":
             watches.pop(rk, None)      # 指示の送信に失敗（理由は下の結果欄に出る）
@@ -664,14 +696,11 @@ def _agent_progress_inner():
         if res is None and tid and mine is None:
             # 指示を送る処理が、アプリの入れ替え（更新の反映）や再起動で途中で消えた。
             # 記録（PCへの依頼）がまだ無いので、PCには届いていない。気づけるように知らせる。
-            watches.pop(rk, None)
-            last[rk] = {"title": w["title"], "res": {
-                "ok": False, "summary": "指示がPCに届きませんでした（アプリの更新・再起動で途中で消えました）。"
-                                        "お手数ですが、もう一度押してください。"}}
+            _agent_done(rk, w["title"], {
+                "ok": False, "summary": "指示がPCに届きませんでした（アプリの更新・再起動で途中で消えました）。"})
             continue
         if res and not res.get("pending"):
-            last[rk] = {"title": w["title"], "res": res}
-            watches.pop(rk, None)
+            _agent_done(rk, w["title"], res)
             # 印刷の結果はアプリのデータを変えないので、画面全体を再実行しない。全体の再実行は、
             # ちょうどそのとき別のボタンを押していると、そのクリックを取りこぼす原因になる
             # （印刷を続けて押したとき、2回目が届かなかった）。
@@ -679,11 +708,9 @@ def _agent_progress_inner():
                 finished = True
         else:
             prog = db.get_setting_live(w["prog"]) or {}
-            pct = max(1, min(99, int(prog.get("pct", 1))))
-            st.markdown(f'<div class="prog-title">{w["title"]}</div>', unsafe_allow_html=True)
-            st.progress(pct / 100, text=f'{prog.get("step", "準備中")}（{pct}%）')
+            running.append((w["title"], prog.get("step", "準備中"), max(1, min(99, int(prog.get("pct", 1))))))
+    pc_warn = ""
     if watches:
-        st.caption("PCで自動処理中です。他の操作を続けても大丈夫です。")
         # PCの常駐プログラムが止まっている（電源オフ・未起動など）と、依頼は永久に待ち続けるので知らせる
         hb = db.get_setting_live("agent_heartbeat")
         try:
@@ -691,10 +718,8 @@ def _agent_progress_inner():
         except (TypeError, ValueError):
             age = None
         if age is None or age > 150:
-            st.warning("⚠️ PCの常駐プログラムが応答していません"
-                       + (f"（最後の応答は{int(age // 60)}分前）" if age is not None else "")
-                       + "。PCの電源・常駐プログラムが動いているか確認してください。"
-                         "依頼は残っているので、PCが戻ると実行されます。")
+            pc_warn = ((f"最後の応答は{int(age // 60)}分前です。" if age is not None else "")
+                       + "PCの電源と常駐プログラムを確認してください。依頼は残っていて、PCが戻ると実行されます。")
     # ---- アプリ内の裏タスク ----
     tasks = bg.snapshot()
     log: list = st.session_state.setdefault("bg_log", [])
@@ -708,65 +733,72 @@ def _agent_progress_inner():
     newly = [t for t in done_new if t["kind"] != "agent_send" or not t["ok"]]
     for t in newly:
         log.insert(0, {"id": t["id"], "label": t["label"], "ok": bool(t["ok"]), "msg": t["msg"],
-                       "detail": t.get("detail", ""), "ts": __import__("time").time()})
+                       "detail": t.get("detail", ""), "ts": time.time()})
+        _note_history(t["label"], t["msg"] or ("完了しました" if t["ok"] else "理由が記録されていません。"),
+                      _notice_state(bool(t["ok"]), t["msg"]))
     if done_new:
         bg.mark_seen([t["id"] for t in done_new])
         del log[30:]
     if newly:
         finished = True
-    running = [t for t in tasks if t["status"] in ("queued", "running") and t["kind"] != "agent_send"]
-    for t in running:
-        sec = int(__import__("time").time() - t["t0"])
-        state = "待機中" if t["status"] == "queued" else "実行中"
-        extra = f"　{t['progress']}" if t.get("progress") else ""
-        st.markdown(f'<div class="prog-title">⏳ {t["label"]}（{state}・{sec}秒）{extra}</div>',
-                    unsafe_allow_html=True)
-    if running:
-        st.caption(f"裏で{len(running)}件を処理中です。他の操作を続けても大丈夫です（終わると自動で画面が最新になります）。")
-    # ---- 終わったものの結果 ----
-    for t in newly:
-        st.toast(f'{t["label"]}：{(t["msg"] or "完了しました")[:80]}', icon="✅" if t["ok"] else "⚠️")
+    for t in tasks:
+        if t["status"] in ("queued", "running") and t["kind"] != "agent_send":
+            what = t.get("progress") or ("順番待ち" if t["status"] == "queued" else "処理中")
+            running.append((t["label"], f"{what}（{int(time.time() - t['t0'])}秒）", None))
     if finished:
         st.rerun()
-    # 成功のお知らせは1分たったら自動で消す（失敗は閉じるまで残す）
-    _now_ts = __import__("time").time()
-    log[:] = [e for e in log if (not e["ok"]) or _now_ts - e.get("ts", _now_ts) < 60]
-    # 通知が溜まったら、まとめて閉じられるようにする（失敗の記録もDBから消す）
-    if len(last) + len(log) >= 2:
-        if st.button(f"✕ 通知をすべて閉じる（{len(last) + len(log)}件）", key="notif_clear_all"):
-            for e in list(log):
-                if not e["ok"]:
-                    bg.acknowledge(e["id"])
-            log.clear()
-            last.clear()
+    # ---- 終わったものの結果。完了は少したったら自動で消す（失敗・要確認は閉じるまで残す） ----
+    now_ts = time.time()
+
+    def _keep(state: str, ts) -> bool:
+        return state != "ok" or now_ts - (ts or now_ts) < _NOTICE_SEC
+
+    def _agent_state(item: dict) -> str:
+        return _notice_state(bool(item["res"].get("ok")), item["res"].get("summary") or "")
+
+    for rk in [k for k, v in last.items() if not _keep(_agent_state(v), v.get("ts"))]:
+        last.pop(rk, None)
+    log[:] = [e for e in log if _keep(_notice_state(e["ok"], e["msg"]), e.get("ts"))]
+    items = [{"key": f"agent_dismiss_{rk}", "rk": rk, "state": _agent_state(v), "title": v["title"],
+              "msg": (v["res"].get("summary") or ("完了しました" if v["res"].get("ok") else "理由が記録されていません。"))
+                     + ("" if v["res"].get("ok") else "　もう一度お試しください。"), "detail": ""}
+             for rk, v in last.items()]
+    items += [{"key": f"bg_dismiss_{e['id']}", "e": e, "state": _notice_state(e["ok"], e["msg"]), "title": e["label"],
+               "msg": (e["msg"] or ("完了しました" if e["ok"] else "失敗しました（理由が記録されていません）"))
+                      + (f'（{e["at"].replace("T", " ")}）' if e.get("at") else ""), "detail": e.get("detail", "")}
+              for e in log]
+    items.sort(key=lambda x: {"ng": 0, "warn": 1, "ok": 2}[x["state"]])      # 失敗を必ず先に
+    heed = [x for x in items if x["state"] != "ok"]
+    shown = heed + [x for x in items if x["state"] == "ok"][:3]
+
+    for title, step, pct in running[:3]:
+        st.html(ui.notice_html("run", title, step, pct))
+    if len(running) > 3:
+        st.html(ui.notice_html("run", f"ほか{len(running) - 3}件", "処理中"))
+    if pc_warn:
+        st.html(ui.notice_html("warn", "PCが応答していません", pc_warn))
+    for x in shown:
+        c1, c2 = st.columns([8, 1])
+        c1.html(ui.notice_html(x["state"], x["title"], x["msg"]))
+        if x["detail"]:
+            with c1.expander("エラーの詳しい内容"):
+                st.code(x["detail"], language="text")
+        if c2.button("✕", key=x["key"], help="閉じる"):
+            if "rk" in x:
+                last.pop(x["rk"], None)
+            else:
+                log[:] = [e for e in log if e["id"] != x["e"]["id"]]
+                if not x["e"]["ok"]:
+                    bg.acknowledge(x["e"]["id"])
             st.rerun(scope="fragment")
-    for rk, item in list(last.items()):
-        res = item["res"]
-        ok = res.get("ok")
-        c1, c2 = st.columns([12, 1])
-        (c1.success if ok else c1.error)(("✅ " if ok else "❌ ") + f'{item["title"]}：{res.get("summary") or "（理由が記録されていません）"}'
-                                          + ("" if ok else "　もう一度お試しください。"))
-        if c2.button("✕", key=f"agent_dismiss_{rk}", help="閉じる"):
-            last.pop(rk, None)
-            st.rerun(scope="fragment")
-    # 失敗は必ず先に・閉じるまで残す。成功は新しい順に最大5件
-    fails = [e for e in log if not e["ok"]]
-    oks = [e for e in log if e["ok"]][:5]
-    for e in fails + oks:
-        c1, c2 = st.columns([12, 1])
-        if e["ok"]:
-            c1.success(f'✅ {e["label"]}：{e["msg"] or "完了しました"}')
-        else:
-            c1.error(f'❌ {e["label"]}：{e["msg"] or "失敗しました（理由が記録されていません）"}'
-                     + (f'（{e["at"].replace("T", " ")}）' if e.get("at") else ""))
-            if e.get("detail"):
-                with c1.expander("エラーの詳しい内容（原因の調査用）"):
-                    st.code(e["detail"], language="text")
-        if c2.button("✕", key=f"bg_dismiss_{e['id']}", help="閉じる"):
-            log[:] = [x for x in log if x["id"] != e["id"]]
+    # 残る通知が溜まったら、まとめて閉じられるようにする（失敗の記録もDBから消す）
+    if len(heed) >= 2 and st.button(f"すべて閉じる（{len(items)}件）", key="notif_clear_all"):
+        for e in list(log):
             if not e["ok"]:
                 bg.acknowledge(e["id"])
-            st.rerun(scope="fragment")
+        log.clear()
+        last.clear()
+        st.rerun(scope="fragment")
 
 
 @st.fragment(run_every=2)
@@ -786,7 +818,8 @@ def _agent_progress_active() -> bool:
         return True
     if any(t["status"] in ("queued", "running") or not t["seen"] for t in bg.snapshot()):
         return True
-    return any(e["ok"] for e in st.session_state.get("bg_log") or [])   # 成功のお知らせは1分で消す
+    return (any(e["ok"] for e in st.session_state.get("bg_log") or [])     # 完了の知らせを自動で消すため
+            or any(v["res"].get("ok") for v in (st.session_state.get("agent_last") or {}).values()))
 
 
 def _agent_progress() -> None:
@@ -2616,7 +2649,7 @@ def _monthly_bulk_panel() -> None:
 
 def _set_bill_focus(client_id: str) -> None:
     """請求書の作成を始めた時点で、「この請求先の新しい請求書ができたら、そこへ移る」を予約する。"""
-    st.session_state["bill_focus"] = (client_id, set(billing.get_pendings()), __import__("time").time())
+    st.session_state["bill_focus"] = (client_id, set(billing.get_pendings()), time.time())
 
 
 def _billing_issue() -> None:
@@ -2787,7 +2820,7 @@ def _billing_browser() -> None:
             st.session_state["bill_view"] = "未確定"
             st.session_state[f"bill_ym_{fcid}"] = p0.get("target_ym") or p0["issue_date"][:7]
             st.session_state.pop("bill_focus", None)
-        elif __import__("time").time() - t0 > 90:   # 作成に失敗した場合などは、あきらめる
+        elif time.time() - t0 > 90:   # 作成に失敗した場合などは、あきらめる
             st.session_state.pop("bill_focus", None)
     if st.session_state.get("bill_client") not in ids:
         st.session_state["bill_client"] = ids[0]
@@ -4515,6 +4548,7 @@ if "nav_goto" in st.session_state:
 view = ui.render_nav()
 _auto_sync_history()
 _agent_progress()
+_notice_menu()
 ui.page_title(view)          # 画面名はメニューと同じ名前で、全画面そろえて出す
 if view == "ホーム":
     _backup_notice()

@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import base64
+import html
 import json
+import os
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -17,9 +19,13 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from . import config, db
+from . import config, db, emblem
 
 ROOT = Path(__file__).resolve().parent.parent
+# 新しいアプリ（Google側）では、開いたときの幕を cloud/serve.py がページの最初から出している
+_VEIL_IN_PAGE = os.environ.get("KOME_VEIL_IN_PAGE") == "1"
+# 通知の下の余白。Streamlit側は右下に公式のアイコンが出るので、重ならないように上げる
+_NOTICE_BOTTOM = 16 if os.environ.get("K_SERVICE") or _VEIL_IN_PAGE else 56
 
 
 def _table_rows(data):
@@ -175,12 +181,6 @@ def inject_css() -> None:
         }}
         section[data-testid="stSidebar"][aria-expanded="true"] {{
             width:200px !important; min-width:200px !important; max-width:200px !important;
-        }}
-        /* 通知欄（左下固定）はメニューを開いている間、その右側へ寄せる */
-        @media (min-width: 769px) {{
-            .stApp:has(section[data-testid="stSidebar"][aria-expanded="true"]) .st-key-agent_prog {{
-                left:216px !important; width:min(440px, calc(100vw - 232px)) !important;
-            }}
         }}
         /* 開く・閉じるボタンはいつでも見えるようにする */
         [data-testid="stSidebarCollapseButton"] {{ visibility:visible !important; }}
@@ -425,19 +425,60 @@ def inject_css() -> None:
         .kpi-sub {{ color: {TXT_SOFT}; font-size:.86rem; margin-top:4px; }}
         .kpi-sub .up {{ color:#5BC08A; font-weight:700; }}
         .kpi-sub .down {{ color:#E07A7A; font-weight:700; }}
-        .prog-title {{ color:#F8F3E6; font-weight:700; font-size:.96rem;
-                       margin:2px 0 4px; letter-spacing:.02em; }}
-        /* 進捗・通知の欄：画面の左下に固定（ページの流れの外）。出入りしても本文の高さが変わらない。
+        /* ===== 操作の通知：画面の右下に、1件1行で小さく出す（ページの流れの外なので本文は動かない） =====
            keyを付けたコンテナ自身（stVerticalBlock）に .st-key-agent_prog が付く */
         .st-key-agent_prog {{
-            position:fixed !important; left:16px; bottom:16px; z-index:1000;
-            width:min(440px, calc(100vw - 32px)) !important; max-height:42vh; overflow-y:auto;
-            background:rgba(23,24,75,.96); border:1px solid rgba(201,162,75,.45);
-            border-radius:0; padding:10px 12px; box-shadow:0 8px 28px rgba(0,0,0,.45);
-            gap:.5rem;
+            position:fixed !important; right:16px; bottom:{_NOTICE_BOTTOM}px; z-index:1000;
+            width:min(340px, calc(100vw - 24px)) !important; max-height:38vh; overflow-y:auto;
+            background:#101138; border:1px solid rgba(201,162,75,.35);
+            border-radius:0; padding:4px 0; box-shadow:0 6px 22px rgba(0,0,0,.4);
+            gap:0 !important;
         }}
         .st-key-agent_prog:not(:has([data-testid="stElementContainer"])) {{
             display:none !important;
+        }}
+        .notice {{
+            position:relative; padding:7px 12px 7px 34px; font-size:.86rem; line-height:1.45;
+            color:{TXT_SOFT}; overflow-wrap:anywhere;
+        }}
+        .notice b {{ color:#F8F3E6; font-weight:700; margin-right:.5em; }}
+        .notice.ok .m {{      /* 完了の知らせは長くても2行まで（全文は「最近の通知」で読める） */
+            display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+        }}
+        .notice .i {{ position:absolute; left:11px; top:7px; font-weight:800; }}
+        .notice.ok .i {{ color:#5BC08A; }}
+        .notice.ng, .notice.warn {{ color:#F2EDE0; }}
+        .notice.ng .i {{ color:#FF9A8F; }}
+        .notice.warn .i {{ color:#E9D18C; }}
+        .notice.ng {{ box-shadow:inset 3px 0 0 #E5675A; }}
+        .notice.warn {{ box-shadow:inset 3px 0 0 #C9A24B; }}
+        .notice.run .i {{
+            width:13px; height:13px; top:11px; border-radius:50%; box-sizing:border-box;
+            border:2px solid rgba(201,162,75,.3); border-top-color:#E9D18C;
+            animation:noticeTurn .9s linear infinite;
+        }}
+        @keyframes noticeTurn {{ to {{ transform:rotate(360deg); }} }}
+        .notice .bar {{ display:block; height:2px; margin-top:6px; background:rgba(201,162,75,.2); }}
+        .notice .bar > span {{ display:block; height:100%; background:#E9D18C; transition:width .5s ease; }}
+        /* ✕ は通知の右端に小さく。スマホでも次の行へ落とさない */
+        .st-key-agent_prog [data-testid="stHorizontalBlock"] {{ flex-wrap:nowrap !important; gap:0 !important; align-items:flex-start; }}
+        .st-key-agent_prog [data-testid="stColumn"]:first-child {{ flex:1 1 auto !important; width:auto !important; min-width:0 !important; }}
+        .st-key-agent_prog [data-testid="stColumn"]:last-child {{ flex:0 0 40px !important; width:40px !important; min-width:40px !important; }}
+        .stApp .st-key-agent_prog .stButton button[kind] {{
+            min-height:0 !important; height:34px; width:40px; padding:0 !important; border:none !important;
+            background:transparent !important; box-shadow:none !important; color:{TXT_SOFT} !important;
+        }}
+        .stApp .st-key-agent_prog .stButton button[kind]:hover {{ color:#F8F3E6 !important; }}
+        .stApp .st-key-agent_prog .st-key-notif_clear_all button[kind] {{ width:100%; font-size:.82rem; }}
+        .st-key-agent_prog [data-testid="stExpander"], .st-key-agent_prog [data-testid="stExpander"] details {{
+            border:none !important; background:transparent !important; box-shadow:none !important;
+        }}
+        .st-key-agent_prog [data-testid="stExpander"] summary {{
+            padding:0 0 6px 34px !important; min-height:0 !important; font-size:.78rem !important; color:{TXT_SOFT} !important;
+        }}
+        .st-key-agent_prog [data-testid="stExpander"] summary p {{ font-size:.78rem !important; }}
+        @media (max-width: 768px) {{
+            .st-key-agent_prog {{ right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); max-height:30vh; }}
         }}
 
         /* ===== チップ・バッジ ===== */
@@ -667,25 +708,6 @@ def render_header() -> None:
     )
 
 
-@lru_cache(maxsize=1)
-def _weave_uri() -> str:
-    """ロゴの織り菱を、細い金の線だけで描いた紋様（ログイン画面の左に大きく敷く）。"""
-    r, bars = 34, []
-
-    def bar(x, y, w, h):        # 向かい合う2つの角だけを丸めた帯（ロゴと同じ形）
-        return (f"M{x} {y}H{x + w - r}Q{x + w} {y} {x + w} {y + r}V{y + h}"
-                f"H{x + r}Q{x} {y + h} {x} {y + h - r}Z")
-
-    for i in range(3):
-        o = i * 101
-        bars += [bar(o, 0, 86, 288), bar(303, o, 288, 86),
-                 bar(0, 303 + o, 288, 86), bar(303 + o, 303, 86, 288)]
-    svg = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='-130 -130 851 851'>"
-           "<g transform='rotate(38 295.5 295.5)' fill='none' stroke='#C9A24B' stroke-width='1.4'>"
-           f"<path d='{''.join(bars)}'/></g></svg>")
-    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
-
-
 def _login_motes() -> str:
     """ログイン画面の左に漂う、蛍のような光の粒。"""
     motes = []
@@ -709,7 +731,7 @@ def _login_motes() -> str:
     return '<div class="login-motes">' + "".join(motes) + "</div>"
 
 
-def _login_css() -> str:
+def _login_css(rise: str) -> str:
     """ログイン画面専用。左にロゴと織り菱の紋様、右に入力欄だけを置く。
     背景は画面全体で1枚につなげ、境目を作らない。鉄紺の地に、蛍のような光の粒がゆっくり漂う。"""
     return (
@@ -739,6 +761,10 @@ def _login_css() -> str:
             -webkit-mask-image: linear-gradient(90deg, #000 55%, transparent 92%);
             mask-image: linear-gradient(90deg, #000 55%, transparent 92%);
         }
+        /* 開いたとき、幕がとけるのに合わせて、ふわっと浮かび上がる（開いたときの1回だけ入る） */
+        @keyframes riseUp { from { opacity: 0; transform: translateY(18px); } }
+        @keyframes riseIn { from { opacity: 0; } }
+        __RISE__
         .login-logo {
             position: absolute; left: clamp(28px, 3.4vw, 60px); top: clamp(28px, 3.4vw, 60px);
             height: clamp(76px, 7vw, 168px); width: auto; filter: brightness(0) invert(1);
@@ -840,7 +866,7 @@ def _login_css() -> str:
         @media (max-width: 640px) and (max-height: 700px) { .login-en { display: none; } }
         @media (prefers-reduced-motion: reduce) { .login-motes { display: none; } }
         </style>
-        """.replace("__WEAVE__", _weave_uri())
+        """.replace("__WEAVE__", emblem.weave_uri()).replace("__RISE__", rise)
     )
 
 
@@ -851,7 +877,18 @@ def require_login() -> None:
     if st.session_state.get("authed"):
         return
 
-    st.markdown(_login_css(), unsafe_allow_html=True)
+    # ふわっと出すのは開いたときの1回だけ（パスワードを間違えたときなどに繰り返さない）
+    rise = ""
+    if not st.session_state.get("_login_shown"):
+        st.session_state["_login_shown"] = True
+        wait = .1 if _VEIL_IN_PAGE else 1.15
+        rise = ("@media (prefers-reduced-motion: no-preference) {"
+                f".login-logo, .login-en, .login-title, [data-testid='stForm'] "
+                f"{{ animation: riseUp 1.1s cubic-bezier(.16,1,.3,1) {wait}s both; }}"
+                f".login-weave {{ animation: riseIn 1.8s ease {wait}s both; }}"
+                ".kome-veil-on .login-logo, .kome-veil-on .login-en, .kome-veil-on .login-title,"
+                ".kome-veil-on [data-testid='stForm'], .kome-veil-on .login-weave { animation-play-state: paused; }}")
+    st.markdown(_login_css(rise), unsafe_allow_html=True)
 
     logo = _logo_b64("阿部農園ロゴ.png")
     img = f'<img src="data:image/png;base64,{logo}" alt="阿部農園" class="login-logo"/>' if logo else ""
@@ -883,46 +920,37 @@ def _login_transition() -> None:
     実行中だけ現れる stStatusWidget を CSS の :has() で検知してオーバーレイを表示する。
     iframe・JS不要なのでクラウドのサンドボックスにも左右されず確実に動く。
     """
-    logo = _logo_b64("阿部農園ロゴ.png")
-    img = f'<img src="data:image/png;base64,{logo}" alt=""/>' if logo else ""
     st.html(
         """
         <style>
         #login-ov {
             position: fixed; inset: 0; z-index: 2147483647;
-            display: flex; flex-direction: column;
-            align-items: center; justify-content: center; gap: 20px;
-            background: radial-gradient(1200px 800px at 50% 32%, #20215E 0%, #17184B 46%, #101138 100%);
+            display: flex; align-items: center; justify-content: center; background: #101138;
             opacity: 0; visibility: hidden;
             /* 消えるときだけゆっくり（ホームがふわっと出る）。出るときは即時で
                全面を覆い、ログイン画面が背後に透けないようにする。 */
-            transition: opacity .35s ease, visibility 0s linear .35s;
+            transition: opacity .7s ease, visibility 0s linear .7s;
         }
         /* Streamlitが実行中（再実行の計算中）だけオーバーレイを出す。即・不透明で覆う */
         body:has([data-testid="stStatusWidget"]) #login-ov {
             opacity: 1; visibility: visible; transition: none;
         }
-        #login-ov img {
-            height: 78px;
-            filter: brightness(0) invert(1) drop-shadow(0 0 18px rgba(201,162,75,.45));
-            animation: lovP 1.5s ease-in-out infinite;
-        }
-        @keyframes lovP { 0%,100%{opacity:.82;transform:scale(1)} 50%{opacity:1;transform:scale(1.045)} }
-        #login-ov .dia {
-            width: 11px; height: 11px;
-            background: linear-gradient(135deg, #C9A24B, #E9D18C);
-            border-radius: 2px; box-shadow: 0 0 10px rgba(201,162,75,.6);
-            animation: lovT 1.25s ease-in-out infinite;
-        }
-        @keyframes lovT { 0%{transform:rotate(45deg) scale(1)} 50%{transform:rotate(225deg) scale(.7)} 100%{transform:rotate(405deg) scale(1)} }
-        #login-ov .txt { color: rgba(242,237,224,.7); font-size: .82rem; letter-spacing: .35em; padding-left: .35em; }
+        #login-ov img { width: min(34vw, 186px); height: auto; opacity: .8; }
         </style>
-        <div id="login-ov">""" + img + """
-          <span class="dia"></span>
-          <div class="txt">読み込み中…</div>
-        </div>
-        """
+        <div id="login-ov"><img alt="" src="__MARK__"></div>
+        """.replace("__MARK__", emblem.mark_uri(gather=False))
     )
+
+
+def notice_html(state: str, title: str, msg: str = "", pct: int | None = None) -> str:
+    """操作の通知1件ぶん。state は run（処理中）/ ok（完了）/ warn（要確認）/ ng（失敗）。"""
+    icon = {"run": "", "ok": "✓", "warn": "!", "ng": "✕"}[state]
+    # prog-title は「処理中なので接続を切らない」目印（cloud/sleep.js が見る）
+    cls = "notice run prog-title" if state == "run" else f"notice {state}"
+    bar = f'<span class="bar"><span style="width:{pct}%"></span></span>' if pct is not None else ""
+    text = html.escape(msg).replace("\n", "<br>")
+    return (f'<div class="{cls}" role="{"alert" if state == "ng" else "status"}"><span class="i">{icon}</span>'
+            f'<div class="m"><b>{html.escape(title)}</b>{text}</div>{bar}</div>')
 
 
 def page_title(name: str) -> None:
@@ -1190,78 +1218,25 @@ def render_nav() -> str:
     return cur
 
 
-_BOOT_TEMPLATE = """
-        <style>
-        .boot {
-            position: fixed; inset: 0; z-index: 2147483646;
-            display: flex; flex-direction: column;
-            align-items: center; justify-content: center; gap: 20px;
-            background:
-              radial-gradient(1200px 800px at 50% 32%, #20215E 0%, #17184B 46%, #101138 100%);
-            __FADE__
-        }
-        @keyframes bootFade { to { opacity: 0; visibility: hidden; } }
-        .boot img {
-            height: 78px;
-            filter: brightness(0) invert(1) drop-shadow(0 0 18px rgba(201,162,75,.45));
-            animation: bootPulse 1.5s ease-in-out infinite;
-        }
-        @keyframes bootPulse {
-            0%,100% { opacity: .82; transform: scale(1); }
-            50%     { opacity: 1;   transform: scale(1.045); }
-        }
-        .boot .dia {
-            width: 11px; height: 11px;
-            background: linear-gradient(135deg, #C9A24B, #E9D18C);
-            border-radius: 2px; box-shadow: 0 0 10px rgba(201,162,75,.6);
-            animation: bootTurn 1.25s ease-in-out infinite;
-        }
-        @keyframes bootTurn {
-            0%   { transform: rotate(45deg)  scale(1); }
-            50%  { transform: rotate(225deg) scale(.7); }
-            100% { transform: rotate(405deg) scale(1); }
-        }
-        .boot .txt {
-            color: rgba(242,237,224,.7); font-size: .82rem;
-            letter-spacing: .35em; padding-left: .35em;
-        }
-        </style>
-        <div class="boot"__DIVSTYLE__>__IMG__
-          <span class="dia"></span>
-          <div class="txt">読み込み中…</div>
-        </div>
-        """
-
-
-def _boot_overlay(fade: bool = True) -> None:
-    """全面ローディング画面を描画する。fade=Trueなら約1秒でとけて消える。
-
-    fade=False は「保持」モード（ログインクリック直後の遷移を覆う用途）。
-    フェードしないよう、最優先のインラインstyle(!important)で固定する。
-    """
-    logo = _logo_b64("阿部農園ロゴ.png")
-    img = f'<img src="data:image/png;base64,{logo}" alt=""/>' if logo else ""
-    # ロゴを不透明のまましっかり見せ、最後にサッと消す（ゆっくり溶けると
-    # 背後のログイン画面がうっすら透けて見えるため、重なりを最小化する）。
-    fade_rule = "animation: bootFade .2s ease .4s forwards;" if fade else ""
-    div_style = ("" if fade else
-                 ' style="animation:none!important;opacity:1!important;visibility:visible!important"')
-    html = (_BOOT_TEMPLATE.replace("__FADE__", fade_rule)
-            .replace("__DIVSTYLE__", div_style).replace("__IMG__", img))
-    st.html(html)
-
-
 def loading_gate() -> None:
-    """起動直後・ログイン待ちの間に出す全面ローディング画面。
+    """開いたときの幕。公式サイトと同じく、織り菱が寄り集まってから、とけて画面が現れる。
 
-    セッション初回（およびログイン直後）の1回だけ表示する。濃紺の画面に
-    ロゴと織り菱のスピナー、『読み込み中…』を出し、約1秒でとけて消える。
-    最初の一瞬に出るちらつき（赤いコード等）も覆い隠す。
+    新しいアプリ（Google側）では、cloud/serve.py がページの最初の一瞬から同じ幕を出しているので、
+    ここでは出さない（二重に待たせない）。
     """
     if st.session_state.get("_booted"):
         return
     st.session_state["_booted"] = True
-    _boot_overlay(fade=True)
+    if _VEIL_IN_PAGE:
+        return
+    st.html("<style>" + emblem.VEIL_CSS + """
+        .kome-veil { animation: veilOff .9s ease 1.05s forwards; pointer-events: none; }
+        .kome-veil img { animation: veilUp .9s ease 1.05s forwards; }
+        @keyframes veilOff { to { opacity: 0; visibility: hidden; } }
+        @keyframes veilUp { to { transform: translateY(-14px); opacity: 0; } }
+        </style>
+        <div class="kome-veil"><img alt="" src="__MARK__"></div>
+        """.replace("__MARK__", emblem.mark_uri()))
 
 
 _SCROLL_DIAG_JS = r"""

@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """Google Cloud Run でアプリを動かすための起動プログラム。アプリ本体（Home.py）はPCと同じものを使う。
 
-Streamlit をそのまま起動する前に、次の2つだけ足す。
+Streamlit をそのまま起動する前に、次の3つだけ足す。
 1. 使っていない間は接続を切る仕組み（sleep.js）を、最初のページに入れる
 2. 切れたあとも画面の状態を45分おぼえておく（Streamlit の標準は2分）
+3. 開いた瞬間から、織り菱の幕を出す（lib/emblem.py）
 """
 import os
 import shutil
@@ -32,7 +33,12 @@ def patched_static() -> str:
     html = index.read_text(encoding="utf-8")
     if html.count("<head>") != 1:
         raise RuntimeError("Streamlitのページの形が変わったため、自動切断を入れられません")
-    index.write_text(html.replace("<head>", f"<head>\n<script>{sleep_script()}</script>"), encoding="utf-8")
+    html = html.replace("<head>", f"<head>\n<script>{sleep_script()}</script>")
+    if html.count("<body>") == 1:          # 開いたときの幕を、アプリの読み込み前から出す
+        from lib import emblem
+        html = html.replace("<body>", "<body>" + emblem.veil_html())
+        os.environ["KOME_VEIL_IN_PAGE"] = "1"
+    index.write_text(html, encoding="utf-8")
     return str(dst)
 
 
