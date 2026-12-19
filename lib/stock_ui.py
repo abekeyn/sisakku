@@ -26,7 +26,7 @@ PALETTE = ["#C9A24B", "#6FB7A0", "#7D8FE0", "#D98C8C", "#B58AD9", "#8FA3B8", "#E
 
 _CSS = """
 <style>
-.stk-card { background: linear-gradient(160deg, rgba(201,162,75,.08), rgba(38,41,73,.55));
+.stk-card { background: linear-gradient(160deg, rgba(201,162,75,.08), rgba(34,35,92,.55));
             border:1px solid rgba(201,162,75,.25); border-radius:0; padding:14px 16px; height:100%; }
 .stk-card .nm { font-weight:700; color:#F8F3E6; font-size:.98rem; }
 .stk-card .big { font-size:1.55rem; font-weight:800; color:#F8F3E6; font-variant-numeric:tabular-nums; }

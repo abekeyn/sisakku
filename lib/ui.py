@@ -68,8 +68,8 @@ def _fit_tables() -> None:
 _fit_tables()
 
 # ブランドカラー
-NAVY = "#1B1D3E"        # 夜の濃紺（背景）
-NAVY_DEEP = "#14162E"
+NAVY = "#17184B"        # 鉄紺（日本の伝統色・背景）
+NAVY_DEEP = "#101138"
 GOLD = "#C9A24B"        # 琥珀ゴールド
 GOLD_DARK = "#A9842F"
 GOLD_LIGHT = "#E9D18C"
@@ -149,7 +149,7 @@ def inject_css() -> None:
         .stApp {{
             background:
               radial-gradient(900px 420px at 50% 0%, rgba(201,162,75,.10), transparent 70%),
-              radial-gradient(1100px 760px at 50% -10%, #272A57 0%, {NAVY} 52%, {NAVY_DEEP} 100%) !important;
+              radial-gradient(1100px 760px at 50% -10%, #20215E 0%, {NAVY} 52%, {NAVY_DEEP} 100%) !important;
             background-attachment: fixed !important;
         }}
         header[data-testid="stHeader"] {{ background: transparent !important; }}
@@ -402,14 +402,14 @@ def inject_css() -> None:
         .o-meta {{ color: {TXT_SOFT}; font-size:.9rem; margin-top:2px; }}
         .o-when {{
             display:inline-block; margin-top:4px;
-            color:#1B1D3E; background: var(--gold);
+            color:#17184B; background: var(--gold);
             font-weight:700; font-size:.88rem;
             padding:2px 10px; border-radius:0;
         }}
 
         /* ===== KPIカード（ダッシュボード） ===== */
         .kpi {{
-            background: linear-gradient(160deg, rgba(201,162,75,.10), rgba(38,41,73,.55));
+            background: linear-gradient(160deg, rgba(201,162,75,.10), rgba(34,35,92,.55));
             border: 1px solid rgba(201,162,75,.28);
             border-radius:0; padding: 14px 18px; height: 100%;
             box-shadow: 0 4px 18px rgba(0,0,0,.25);
@@ -432,7 +432,7 @@ def inject_css() -> None:
         .st-key-agent_prog {{
             position:fixed !important; left:16px; bottom:16px; z-index:1000;
             width:min(440px, calc(100vw - 32px)) !important; max-height:42vh; overflow-y:auto;
-            background:rgba(27,29,62,.96); border:1px solid rgba(201,162,75,.45);
+            background:rgba(23,24,75,.96); border:1px solid rgba(201,162,75,.45);
             border-radius:0; padding:10px 12px; box-shadow:0 8px 28px rgba(0,0,0,.45);
             gap:.5rem;
         }}
@@ -536,7 +536,7 @@ def _pwa_config() -> str:
             "short_name": PWA_SHORT,
             "display": "standalone",
             "orientation": "portrait",
-            # 起動時スプラッシュの背景色。アイコン画像の紺(#1B1D3E)と完全に
+            # 起動時スプラッシュの背景色。アイコン画像の紺(#17184B)と完全に
             # 揃え、ロゴ周りの四角い色ムラを消して「紺に白ロゴが浮かぶ」絵にする。
             "background_color": NAVY,
             "theme_color": NAVY,
@@ -693,7 +693,7 @@ def _login_css() -> str:
         .stApp {
             background:
               radial-gradient(1100px 760px at 50% 16%,
-                #262a52 0%, #1b1d3e 46%, #14152c 78%, #0f1024 100%) !important;
+                #20215E 0%, #17184B 46%, #101138 78%, #0D0E2F 100%) !important;
         }
         header[data-testid="stHeader"] { background: transparent !important; }
         .block-container, [data-testid="stMainBlockContainer"] {
@@ -804,7 +804,7 @@ def _login_css() -> str:
         [data-testid="stForm"] .stButton > button,
         [data-testid="stForm"] button[kind="primaryFormSubmit"] {
             background: linear-gradient(180deg, #C9A24B, #A9842F) !important;
-            color: #1b1d3e !important; border: none !important;
+            color: #17184B !important; border: none !important;
             font-weight: 700; letter-spacing: .2em; border-radius:0;
             padding: .6rem 1rem; box-shadow: 0 6px 20px rgba(201,162,75,.28);
         }
@@ -869,7 +869,7 @@ def _login_transition() -> None:
             position: fixed; inset: 0; z-index: 2147483647;
             display: flex; flex-direction: column;
             align-items: center; justify-content: center; gap: 20px;
-            background: radial-gradient(1200px 800px at 50% 32%, #2a2c5a 0%, #1b1d3e 46%, #131228 100%);
+            background: radial-gradient(1200px 800px at 50% 32%, #20215E 0%, #17184B 46%, #101138 100%);
             opacity: 0; visibility: hidden;
             /* 消えるときだけゆっくり（ホームがふわっと出る）。出るときは即時で
                全面を覆い、ログイン画面が背後に透けないようにする。 */
@@ -1174,7 +1174,7 @@ _BOOT_TEMPLATE = """
             display: flex; flex-direction: column;
             align-items: center; justify-content: center; gap: 20px;
             background:
-              radial-gradient(1200px 800px at 50% 32%, #2a2c5a 0%, #1b1d3e 46%, #131228 100%);
+              radial-gradient(1200px 800px at 50% 32%, #20215E 0%, #17184B 46%, #101138 100%);
             __FADE__
         }
         @keyframes bootFade { to { opacity: 0; visibility: hidden; } }
