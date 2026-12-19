@@ -709,7 +709,7 @@ def _login_motes() -> str:
 
 
 def _login_css() -> str:
-    """ログイン画面専用。左に縦書きの言葉と織り菱の紋様、右に入力欄だけを置く左右分割。
+    """ログイン画面専用。左にロゴと織り菱の紋様、右に入力欄だけを置く左右分割。
     スマホでは上下に並べる。鉄紺の地に、蛍のような光の粒がゆっくり漂う。"""
     return (
         """
@@ -726,34 +726,22 @@ def _login_css() -> str:
             display: flex; flex-direction: column; justify-content: center;
         }
         .block-container > div { flex: 0 0 auto !important; height: auto !important; }
-        /* ===== 言葉と紋様（左） ===== */
+        /* ===== ロゴと紋様（左） ===== */
         .login-stage {
             position: fixed; inset: 0 44vw 0 0; overflow: hidden; z-index: 0;
             background: #101138; border-right: 1px solid rgba(201,162,75,.28);
         }
         .login-weave {
-            position: absolute; left: -16%; bottom: -24%;
-            width: min(112%, 118vh); aspect-ratio: 1; opacity: .34;
+            position: absolute; left: 56%; top: 50%; transform: translate(-50%, -50%);
+            width: min(112%, 122vh); aspect-ratio: 1; opacity: .55;
             background: url("__WEAVE__") center / contain no-repeat;
-            /* 言葉に線が重ならないよう、右へ行くほど消す */
-            -webkit-mask-image: linear-gradient(90deg, #000 42%, transparent 68%);
-            mask-image: linear-gradient(90deg, #000 42%, transparent 68%);
         }
         .login-logo {
             position: absolute; left: clamp(28px, 3.4vw, 60px); top: clamp(28px, 3.4vw, 60px);
             height: clamp(76px, 7vw, 168px); width: auto; filter: brightness(0) invert(1);
         }
-        .login-copy {
-            position: absolute; right: clamp(40px, 6vw, 120px); top: 50%;
-            transform: translateY(-50%);
-            writing-mode: vertical-rl; white-space: nowrap;
-            font-family: 'Shippori Mincho', serif; font-weight: 500; color: #F4EEDF;
-            font-size: min(5.2vw, 10.4vh); line-height: 1.5; letter-spacing: .1em;
-        }
-        .login-copy span { display: block; }
-        .login-copy span + span { margin-top: 2.2em; }
         .login-en {
-            position: absolute; right: clamp(40px, 6vw, 120px); bottom: clamp(24px, 3vw, 48px);
+            position: absolute; left: clamp(28px, 3.4vw, 60px); bottom: clamp(24px, 3vw, 48px);
             color: rgba(244,238,223,.72); font-size: clamp(.86rem, .85vw, 1.3rem); letter-spacing: .04em;
         }
         /* 蛍のように、ふわっと点滅しながら漂う無数の光の粒 */
@@ -829,20 +817,19 @@ def _login_css() -> str:
             outline: 2px solid #F4EEDF !important; outline-offset: 3px;
         }
 
-        /* ===== スマホ・縦長の画面：上に言葉、下に入力 ===== */
+        /* ===== スマホ・縦長の画面：上にロゴ、下に入力 ===== */
         @media (max-width: 640px), (max-width: 1024px) and (orientation: portrait) {
             .login-stage {
-                inset: 0 0 auto 0; height: 56vh; height: 56svh;
+                inset: 0 0 auto 0; height: 46vh; height: 46svh;
                 border-right: none; border-bottom: 1px solid rgba(201,162,75,.28);
             }
-            .login-weave { left: -38%; bottom: -34%; width: 118%; }
+            .login-weave { left: 67%; top: 47%; width: min(112vw, 58svh); }
             .login-logo { left: 24px; top: 24px; height: 76px; }
-            .login-copy { right: 28px; font-size: min(11.5vw, 5.6vh); }
-            .login-en { right: 28px; bottom: 18px; font-size: .8rem; }
+            .login-en { left: 24px; bottom: 18px; font-size: .8rem; }
             .block-container, [data-testid="stMainBlockContainer"] {
                 width: 100% !important; justify-content: flex-start;
-                padding: calc(56vh + 28px) 24px 32px !important;
-                padding-top: calc(56svh + 28px) !important;
+                padding: calc(46vh + 28px) 24px 32px !important;
+                padding-top: calc(46svh + 28px) !important;
             }
             .login-title { font-size: 1.25rem; margin-bottom: 18px; }
             [data-testid="stFormSubmitButton"] { margin-top: 8px; }
@@ -866,7 +853,6 @@ def require_login() -> None:
     img = f'<img src="data:image/png;base64,{logo}" alt="阿部農園" class="login-logo"/>' if logo else ""
     st.markdown(
         f'<div class="login-stage"><div class="login-weave"></div>{_login_motes()}{img}'
-        f'<div class="login-copy"><span>一粒の米に、</span><span>三百年。</span></div>'
         f'<div class="login-en">Rice, and the time it makes.</div></div>'
         f'<div class="login-title">阿部農園基幹システム</div>',
         unsafe_allow_html=True,
