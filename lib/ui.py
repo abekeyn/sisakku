@@ -709,12 +709,12 @@ def _login_motes() -> str:
 
 
 def _login_css() -> str:
-    """ログイン画面専用。左にロゴと織り菱の紋様、右に入力欄だけを置く左右分割。
-    スマホでは上下に並べる。鉄紺の地に、蛍のような光の粒がゆっくり漂う。"""
+    """ログイン画面専用。左にロゴと織り菱の紋様、右に入力欄だけを置く。
+    背景は画面全体で1枚につなげ、境目を作らない。鉄紺の地に、蛍のような光の粒がゆっくり漂う。"""
     return (
         """
         <style>
-        .stApp { background: #17184B !important; }
+        .stApp { background: #101138 !important; }
         header[data-testid="stHeader"] { background: transparent !important; }
 
         /* ===== 入力側（右）。PCは右44%、スマホは下に置く ===== */
@@ -727,14 +727,16 @@ def _login_css() -> str:
         }
         .block-container > div { flex: 0 0 auto !important; height: auto !important; }
         /* ===== ロゴと紋様（左） ===== */
-        .login-stage {
-            position: fixed; inset: 0 44vw 0 0; overflow: hidden; z-index: 0;
-            background: #101138; border-right: 1px solid rgba(201,162,75,.28);
+        .login-stage {       /* 画面全体に敷く1枚の背景（入力欄より後ろ） */
+            position: fixed; inset: 0; overflow: hidden; z-index: -1; pointer-events: none;
         }
         .login-weave {
-            position: absolute; left: 56%; top: 50%; transform: translate(-50%, -50%);
-            width: min(112%, 122vh); aspect-ratio: 1; opacity: .55;
+            position: absolute; left: 31vw; top: 50%; transform: translate(-50%, -50%);
+            width: min(68vw, 124vh); aspect-ratio: 1; opacity: .55;
             background: url("__WEAVE__") center / contain no-repeat;
+            /* 入力欄に近づくほど、紋様をとけ込ませる */
+            -webkit-mask-image: linear-gradient(90deg, #000 55%, transparent 92%);
+            mask-image: linear-gradient(90deg, #000 55%, transparent 92%);
         }
         .login-logo {
             position: absolute; left: clamp(28px, 3.4vw, 60px); top: clamp(28px, 3.4vw, 60px);
@@ -797,7 +799,7 @@ def _login_css() -> str:
         }
         /* ブラウザが覚えたパスワードを入れたときの白い塗りを消す */
         [data-testid="stTextInput"] input:-webkit-autofill {
-            -webkit-box-shadow: 0 0 0 1000px #17184B inset !important; caret-color: #F4EEDF;
+            -webkit-box-shadow: 0 0 0 1000px #101138 inset !important; caret-color: #F4EEDF;
         }
         [data-testid="stTextInput"] svg { color: rgba(244,238,223,.75) !important; }
         /* 入力中の英語ヒント(Press Enter to submit form)を消す */
@@ -817,13 +819,13 @@ def _login_css() -> str:
             outline: 2px solid #F4EEDF !important; outline-offset: 3px;
         }
 
-        /* ===== スマホ・縦長の画面：上にロゴ、下に入力 ===== */
+        /* ===== スマホ・縦長の画面：同じ背景の上に、ロゴを上、入力を下に置く ===== */
         @media (max-width: 640px), (max-width: 1024px) and (orientation: portrait) {
-            .login-stage {
-                inset: 0 0 auto 0; height: 46vh; height: 46svh;
-                border-right: none; border-bottom: 1px solid rgba(201,162,75,.28);
+            .login-weave {
+                left: 58%; top: 40%; width: max(150vw, 78svh);
+                -webkit-mask-image: linear-gradient(180deg, #000 42%, rgba(0,0,0,.22) 66%);
+                mask-image: linear-gradient(180deg, #000 42%, rgba(0,0,0,.22) 66%);
             }
-            .login-weave { left: 67%; top: 47%; width: min(112vw, 58svh); }
             .login-logo { left: 24px; top: 24px; height: 76px; }
             .login-en { left: 24px; bottom: 18px; font-size: .8rem; }
             .block-container, [data-testid="stMainBlockContainer"] {
@@ -834,6 +836,7 @@ def _login_css() -> str:
             .login-title { font-size: 1.25rem; margin-bottom: 18px; }
             [data-testid="stFormSubmitButton"] { margin-top: 8px; }
         }
+        @media (max-width: 640px) and (max-height: 700px) { .login-en { display: none; } }
         @media (prefers-reduced-motion: reduce) { .login-motes { display: none; } }
         </style>
         """.replace("__WEAVE__", _weave_uri())
