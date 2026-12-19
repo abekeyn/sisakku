@@ -1,0 +1,15 @@
+# 入れてよいものだけを書く（顧客情報・パスワード・控えが誤って入らないように、ほかは全部除く）
+*
+!requirements.txt
+!Home.py
+!lib
+!cloud
+!templates
+!app_icon.png
+!icon.png
+!阿部農園ロゴ.png
+!琥珀米ロゴ.png
+!.streamlit
+.streamlit/*
+!.streamlit/config.toml
+**/__pycache__

@@ -4,7 +4,8 @@
 優先順位：
 1. ローカルの .streamlit/secrets.toml（PCアプリ・常駐エージェント共通）
 2. 環境変数
-3. Streamlit Cloud の st.secrets（クラウド公開時）
+3. 環境変数 KOME_SECRETS_TOML（Google Cloud。secrets.toml の中身をまるごと1つに入れる）
+4. Streamlit Cloud の st.secrets（クラウド公開時）
 
 これにより、同じコードがローカル(SQLite)でもクラウド(PostgreSQL)でも動く。
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,6 +36,15 @@ def _from_file(key: str):
     return None
 
 
+@lru_cache(maxsize=1)
+def _bundle() -> dict:
+    try:
+        return tomllib.loads(os.environ.get("KOME_SECRETS_TOML", ""))
+    except tomllib.TOMLDecodeError:
+        print("KOME_SECRETS_TOML を読めません（書き方の誤り）", flush=True)   # 中身は出さない
+        return {}
+
+
 def _from_st_secrets(key: str):
     try:
         import streamlit as st
@@ -49,6 +60,9 @@ def get_secret(key: str, default=None):
     if val:
         return val
     val = os.environ.get(key)
+    if val:
+        return val
+    val = _bundle().get(key)
     if val:
         return val
     val = _from_st_secrets(key)

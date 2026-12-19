@@ -9,6 +9,7 @@
 - ⚙ 設定   : 送り主・商品・CSV取込・BASE連携・データ管理
 追加・編集はすべてモーダル（ダイアログ）で行い、画面遷移しない。
 """
+import os
 import re
 from datetime import date, datetime, timedelta, timezone
 
@@ -38,7 +39,7 @@ bootstrap.ensure_initialized()
 # ShopifyのOAuth連携（アプリのURL＝このアプリ自身）。設定タブの「Shopifyと連携する」
 # から来た場合と、そこから戻ってきた場合の両方をここで受け止める。
 # ログイン後に動くので、実際にログインできる人（自分）が手動でひと通りやる想定。
-_APP_BASE_URL = "https://sisakku-eqlo3jkfjonhvpjtbt4zcm.streamlit.app"
+_APP_BASE_URL = os.environ.get("APP_BASE_URL", "https://sisakku-eqlo3jkfjonhvpjtbt4zcm.streamlit.app")
 
 
 def _shopify_oauth_gate() -> None:
