@@ -298,7 +298,17 @@ def inject_css() -> None:
         }}
         .st-key-bill_client [data-testid="stButtonGroup"] button p {{ white-space:normal; line-height:1.35; }}
 
-        /* ===== ステップバー（ホーム） ===== */
+        /* ===== 注文：いまの量と、検索・取込のボタン ===== */
+        @media (max-width: 640px) {{
+            .st-key-ordsum [data-testid="stHorizontalBlock"] {{ flex-wrap:nowrap; gap:.5rem; }}
+            .st-key-ordsum [data-testid="stColumn"] {{ min-width:0 !important; flex:1 1 0 !important; }}
+            .st-key-ordsum [data-testid="stMetric"] {{ padding:.6rem .6rem; }}
+            .st-key-ordbar [data-testid="stHorizontalBlock"] {{ flex-wrap:wrap; gap:.5rem; }}
+            .st-key-ordbar [data-testid="stColumn"] {{ min-width:calc(50% - .25rem) !important; flex:1 1 calc(50% - .25rem) !important; }}
+            .st-key-ordbar [data-testid="stColumn"]:first-child {{ flex-basis:100% !important; }}
+        }}
+
+        /* ===== 段階の切り替え（注文） ===== */
         .st-key-stepbar [data-testid="stElementContainer"],
         .st-key-stepbar [data-testid="stButtonGroup"],
         .st-key-stepbar [data-testid="stButtonGroup"] > div {{ width: 100% !important; }}
@@ -312,6 +322,8 @@ def inject_css() -> None:
         .st-key-stepbar [data-testid="stButtonGroup"] button p {{ white-space: nowrap; overflow: visible; }}
         @media (max-width: 640px) {{
             .st-key-stepbar [data-testid="stButtonGroup"] button {{ font-size: .8rem; padding: .4rem .1rem; }}
+            .st-key-stepbar [data-testid="stButtonGroup"],
+            .st-key-stepbar [data-testid="stButtonGroup"] > div {{ gap: 5px; }}
         }}
 
         /* ===== ボタン ===== */
@@ -909,7 +921,7 @@ def require_login() -> None:
                 st.error("パスワードが違います。")
     _login_transition()
     from . import bootstrap
-    bootstrap.warm_up(_PREFETCH_KEYS)     # パスワードを入れている間に、ホームのデータを読んでおく
+    bootstrap.warm_up(_PREFETCH_KEYS)     # パスワードを入れている間に、最初の画面のデータを読んでおく
     st.stop()
 
 
@@ -1041,7 +1053,7 @@ def kpi(label: str, value: str, sub: str = "", yen: bool = False) -> str:
             f'<div class="kpi-val">{head}{value}</div>{sub_html}</div>')
 
 
-VIEWS = ["ホーム", "注文", "顧客", "在庫", "分析", "収支", "見積", "請求", "給与", "帳簿",
+VIEWS = ["注文", "顧客", "在庫", "分析", "収支", "見積", "請求", "給与", "帳簿",
          "設定"]
 
 
@@ -1072,56 +1084,111 @@ def _close_menu_on_phone(seq: int) -> None:
 _NAV_ORDER_KEY = "nav_order"     # 並べ替えたメニューの順番（PC・スマホで共通）
 
 _NAV_CSS = """
-.nav { display:flex; flex-direction:column; gap:2px; }
+.nav { position:relative; display:flex; flex-direction:column; gap:2px; }
 .item {
-    display:block; width:100%; text-align:left; cursor:pointer; min-height:2.5rem; padding:.35rem .9rem;
+    position:relative; display:flex; align-items:center; justify-content:space-between;
+    width:100%; text-align:left; cursor:pointer; min-height:2.5rem; padding:.35rem .4rem .35rem .9rem;
     font:inherit; font-weight:500; font-size:1rem; letter-spacing:.12em; color:var(--txt);
     background:transparent; border:0; border-left:3px solid transparent; border-radius:0;
     user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; touch-action:pan-y;
+    transition:background .15s ease;
 }
 .item:hover { background:rgba(201,162,75,.12); }
 .item.on { background:rgba(201,162,75,.2); color:var(--gold-l); border-left-color:var(--gold); }
-.item.drag { cursor:grabbing; background:rgba(201,162,75,.35); border-left-color:var(--gold-l);
-             box-shadow:0 4px 14px rgba(0,0,0,.45); }
+/* つまみ。スマホはここなら長押しなしですぐ動かせる */
+.grip { flex:none; width:2.2rem; height:2rem; display:grid; place-items:center; cursor:grab;
+        touch-action:none; opacity:.35; transition:opacity .15s ease; }
+.grip::before { content:""; width:8px; height:14px;
+    background:radial-gradient(circle, currentColor 1.3px, transparent 1.7px) 0 0 / 4px 5px; }
+.item:hover .grip { opacity:.8; }
+/* 長押し中：少し沈んで、左から金色が満ちる。満ちたら動かせる */
+.item.hold { transform:scale(.975); transition:transform .3s ease; }
+.item.hold::after { content:""; position:absolute; inset:0; background:rgba(201,162,75,.28);
+    transform-origin:left; animation:fill .3s linear .05s both; pointer-events:none; }
+@keyframes fill { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+/* 並べ替え中：掴んだ項目は浮いて指についてくる。ほかの項目はすべって場所を空ける */
+.nav.sorting { cursor:grabbing; }
+.nav.sorting .item { transition:transform .22s cubic-bezier(.2,.8,.2,1), opacity .2s ease; pointer-events:none; }
+.nav.sorting .item:not(.drag) { opacity:.6; }
+.nav.sorting .item.drag {
+    z-index:3; opacity:1; color:var(--gold-l); background:#26456A; border-left-color:var(--gold-l);
+    box-shadow:0 0 0 1px rgba(228,200,130,.75), 0 12px 28px rgba(0,0,0,.5);
+    transition:box-shadow .18s ease, background .18s ease;
+}
+.nav.sorting .item.drag .grip { opacity:1; }
+.nav.sorting .item.drag.settle { transition:transform .2s cubic-bezier(.2,.8,.2,1), box-shadow .2s ease; }
+.slot { position:absolute; left:0; right:0; top:0; z-index:0; pointer-events:none; opacity:0;
+        border:1px dashed rgba(228,200,130,.75); background:rgba(201,162,75,.1); }
+.nav.sorting .slot { opacity:1; transition:transform .16s ease; }
+/* 置いた場所が一目でわかるように、少しのあいだ光らせる */
+.item.placed { animation:placed .9s ease; }
+@keyframes placed { from { background:rgba(228,200,130,.55); } }
+@media (prefers-reduced-motion: reduce) {
+    .nav .item, .nav .slot { transition:none !important; animation:none !important; }
+}
 .hint { margin-top:.9rem; padding:0 .9rem; font-size:.74rem; line-height:1.5; opacity:.55; color:var(--txt); }
 """
 
 # マウスはそのままドラッグ、スマホは長押ししてから動かす（すぐ動かすと画面のスクロールと区別できない）。
+# 動かしている間は並びそのものは変えず、見た目の位置だけを動かす。離したときに1回だけ並べ替える。
 _NAV_JS = """
 export default function (component) {
   const { data, parentElement, setTriggerValue } = component;
   const root = parentElement.querySelector('.nav');
   root.innerHTML = '';
+  root.classList.remove('sorting');
+  const slot = document.createElement('div');
+  slot.className = 'slot';
   let press = null, suppressClick = false;
 
-  const names = () => Array.from(root.children).map(e => e.dataset.name);
+  const items = () => Array.from(root.querySelectorAll('.item'));
 
   function begin() {
-    if (!press) return;
+    if (!press || press.dragging) return;
     clearTimeout(press.timer);
-    press.dragging = true;
-    press.el.classList.add('drag');
+    const list = items(), p = press;
+    p.dragging = true;
+    p.list = list;
+    p.from = p.to = list.indexOf(p.el);
+    p.tops = list.map(x => x.offsetTop);
+    p.heights = list.map(x => x.offsetHeight);
+    p.step = list.length > 1 ? p.tops[1] - p.tops[0] : p.heights[0];
+    p.grab = p.y - root.getBoundingClientRect().top;
+    p.el.classList.remove('hold');
+    p.el.classList.add('drag');
+    slot.style.height = p.heights[p.from] + 'px';
+    slot.style.transform = 'translateY(' + p.tops[p.from] + 'px)';
+    root.appendChild(slot);
+    root.classList.add('sorting');
+    place();
+    if (p.touch && navigator.vibrate) { try { navigator.vibrate(15); } catch (err) { /* 振動なしでよい */ } }
+  }
+  function place() {
+    const p = press, last = p.list.length - 1;
+    // 画面のスクロールがあってもずれないように、メニューの上端からの距離で測る
+    let dy = p.lastY - root.getBoundingClientRect().top - p.grab;
+    dy = Math.max(p.tops[0] - p.tops[p.from] - 8, Math.min(p.tops[last] - p.tops[p.from] + 8, dy));
+    p.el.style.transform = 'translateY(' + dy + 'px) scale(1.03)';
+    const to = Math.max(0, Math.min(last, p.from + Math.round(dy / p.step)));
+    if (to === p.to) return;
+    p.to = to;
+    p.list.forEach((x, i) => {
+      if (i === p.from) return;
+      const s = (i > p.from && i <= to) ? -p.step : (i < p.from && i >= to) ? p.step : 0;
+      x.style.transform = s ? 'translateY(' + s + 'px)' : '';
+    });
+    slot.style.transform = 'translateY(' + p.tops[to] + 'px)';
   }
   function move(e) {
     if (!press || e.pointerId !== press.id) return;
-    const far = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+    press.lastY = e.clientY;
     if (!press.dragging) {
-      if (press.touch) { if (far > 10) cancel(); return; }
-      if (far < 6) return;
+      const far = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+      if (press.touch && !press.grip) { if (far > 10) cancel(); return; }
+      if (far < 5) return;
       begin();
     }
-    // 掴んだ項目は動かさず、ポインタが越えた隣の項目を反対側へ移す
-    const el = press.el;
-    let prev = el.previousElementSibling, next = el.nextElementSibling;
-    const mid = x => { const r = x.getBoundingClientRect(); return r.top + r.height / 2; };
-    while (prev && e.clientY < mid(prev)) {
-      root.insertBefore(prev, el.nextElementSibling);
-      prev = el.previousElementSibling;
-    }
-    while (next && e.clientY > mid(next)) {
-      root.insertBefore(next, el);
-      next = el.nextElementSibling;
-    }
+    place();
   }
   function stopListening() {
     window.removeEventListener('pointermove', move);
@@ -1130,22 +1197,52 @@ export default function (component) {
     window.removeEventListener('touchmove', holdScroll);
   }
   function holdScroll(e) { if (press && press.dragging) e.preventDefault(); }
+  function finish(p, to) {
+    // 空いた場所へすべり込ませてから、並びを確定する
+    root.classList.add('sorting');
+    p.el.classList.add('settle');
+    p.el.style.transform = 'translateY(' + (p.tops[to] - p.tops[p.from]) + 'px)';
+    let done = false;
+    const end = () => {
+      if (done) return;
+      done = true;
+      root.classList.remove('sorting');
+      slot.remove();
+      p.list.forEach(x => { x.style.transform = ''; });
+      p.el.classList.remove('drag', 'settle');
+      if (to === p.from) return;
+      const rest = p.list.filter(x => x !== p.el);
+      root.insertBefore(p.el, rest[to] || null);
+      p.el.classList.add('placed');
+      setTriggerValue('order', items().map(x => x.dataset.name));
+    };
+    p.settle = end;
+    settling = p;
+    setTimeout(() => { if (settling === p) settling = null; end(); }, 200);
+  }
+  let settling = null;
   function cancel() {
     if (!press) return;
-    clearTimeout(press.timer);
-    press.el.classList.remove('drag');
+    const p = press;
+    clearTimeout(p.timer);
+    p.el.classList.remove('hold');
     press = null;
     stopListening();
+    if (p.dragging) {
+      p.list.forEach((x, i) => { if (i !== p.from) x.style.transform = ''; });
+      slot.style.transform = 'translateY(' + p.tops[p.from] + 'px)';
+      finish(p, p.from);
+    }
   }
   function up(e) {
     if (!press || e.pointerId !== press.id) return;
-    const dragged = press.dragging, before = press.before;
-    cancel();
-    if (!dragged) return;
+    const p = press;
+    if (!p.dragging) { cancel(); return; }
+    press = null;
+    stopListening();
     suppressClick = true;                       // 並べ替えの指を離したのは「選択」にしない
     setTimeout(() => { suppressClick = false; }, 50);
-    const after = names();
-    if (after.join('|') !== before) setTriggerValue('order', after);
+    finish(p, p.to);
   }
 
   for (const name of data.items) {
@@ -1153,13 +1250,22 @@ export default function (component) {
     b.type = 'button';
     b.className = 'item' + (name === data.current ? ' on' : '');
     b.dataset.name = name;
-    b.textContent = name;
+    const label = document.createElement('span');
+    label.textContent = name;
+    const grip = document.createElement('span');
+    grip.className = 'grip';
+    grip.setAttribute('aria-hidden', 'true');
+    b.append(label, grip);
     b.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || !e.isPrimary) return;
       cancel();
-      press = { el: b, id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false,
-                touch: e.pointerType === 'touch', before: names().join('|') };
-      if (press.touch) press.timer = setTimeout(begin, 350);
+      if (settling) { const p = settling; settling = null; p.settle(); }
+      press = { el: b, id: e.pointerId, x: e.clientX, y: e.clientY, lastY: e.clientY, dragging: false,
+                touch: e.pointerType === 'touch', grip: grip.contains(e.target) };
+      if (press.touch && !press.grip) {
+        b.classList.add('hold');
+        press.timer = setTimeout(begin, 350);
+      }
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
       window.addEventListener('pointercancel', cancel);
@@ -1178,7 +1284,7 @@ def _nav_component():
     「登録されていない」エラーでメニューが出なくなる。同じ内容の再登録は何も起きない）。"""
     return st.components.v2.component(
         "abe_side_menu",
-        html='<div class="nav"></div><div class="hint">ドラッグで並べ替え<br>（スマホは長押し）</div>',
+        html='<div class="nav"></div><div class="hint">ドラッグで並べ替え<br>（スマホは長押しか、右の点々をつまむ）</div>',
         css=_NAV_CSS, js=_NAV_JS,
     )
 

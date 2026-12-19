@@ -2,8 +2,7 @@
 """阿部農園 精米・発送管理システム（単一アプリ・タブナビ型）。
 
 画面構成（受注管理システムの定石にならったワークキュー型）：
-- 🏠 ホーム : 今日やること。精米キュー → 発送キュー → 出荷 まで一画面で完結
-- 📋 注文   : 全注文の検索・編集・削除・状態変更
+- 📋 注文 : 注文の取込・検索・編集と、精米 → 発送 → 集荷 まで一画面で完結
 - 👤 顧客   : 顧客マスタの検索・追加・編集・削除
 - 💰 収支   : 価格くらべ・生産原価・年間収支
 - ⚙ 設定   : 送り主・商品・CSV取込・BASE連携・データ管理
@@ -360,7 +359,7 @@ def dlg_cancel_order(o):
     if shop:
         st.info(f"{shop}側のキャンセル・返金は、{shop}の画面で行ってください。"
                 "ここで取り消した注文は、次の取込で戻ってきません。")
-    st.caption("間違えても、「注文」画面の「取り消し」から戻せます。")
+    st.caption("間違えても、「取り消し」の一覧から戻せます。")
     c1, c2 = st.columns(2)
     if c1.button("取り消す", type="primary", use_container_width=True, key="cancel_yes"):
         db.cancel_order(o["id"])
@@ -381,7 +380,7 @@ def dlg_edit_order(o):
                    "「🔁 再送する」を押してください。")
         if st.button("🔁 再送する（未出荷に戻して送り状を作り直す）",
                      use_container_width=True,
-                     help="伝票番号をクリアして未出荷に戻します。ホーム画面の「送り状を作る」で新しい送り状を発行できます。"):
+                     help="伝票番号をクリアして未出荷に戻します。「注文」の「2 発送」で新しい送り状を発行できます。"):
             db.update_order(o["id"], {"status": "milled", "tracking_no": ""})
             st.rerun()
     c1, c2 = st.columns(2)
@@ -518,7 +517,7 @@ def dlg_confirm_shipment():
 
 
 # ===========================================================================
-# 🏠 ホーム（今日やること）
+# 📋 注文（取込・検索から、精米・発送・集荷まで）
 # ===========================================================================
 def _run_bg(label: str, fn, *args, lock_name: str = "", kind: str = "") -> str:
     """重い処理を裏で実行し、画面はすぐ次の操作に進める。進み具合と結果は画面右下の通知に出る。
@@ -622,7 +621,7 @@ def _auto_sync_history():
 
 
 def _backup_notice() -> None:
-    """データの控え（PCが1日1回OneDriveとGoogleドライブへ保存）が止まっていたら、ホームで知らせる。"""
+    """データの控え（PCが1日1回OneDriveとGoogleドライブへ保存）が止まっていたら、最初の画面で知らせる。"""
     last = db.get_setting("backup_last")
     try:
         days = (datetime.now() - datetime.fromisoformat(last)).days if last else 0
@@ -634,7 +633,7 @@ def _backup_notice() -> None:
 
 
 def _docs_notice() -> None:
-    """発行書類の保存先（Googleドライブ）に1日以上つながらなければ、ホームで知らせる。"""
+    """発行書類の保存先（Googleドライブ）に1日以上つながらなければ、最初の画面で知らせる。"""
     since = db.get_setting("docs_missing_since")
     try:
         days = (datetime.now() - datetime.fromisoformat(since)).days if since else 0
@@ -871,59 +870,191 @@ def _month_end_banner() -> None:
         st.rerun(scope="app")
 
 
+def _recent_shipments(orders_all) -> None:
+    """発送済み（伝票番号あり）の履歴から、伝票番号と連絡文面をコピーする。"""
+    ui.section("最近の発送（伝票番号をお客様へ）",
+               "発送済みの注文を選ぶと、そのままLINE等に貼れる文面をコピーできます")
+    shipped = [o for o in orders_all
+               if o["status"] == "shipped" and (o.get("tracking_no") or "").strip()]
+    if not shipped:
+        st.caption("伝票番号つきの発送はまだありません。"
+                   "PC・アプリで出荷を確定すると、ここに履歴が出ます。")
+        return
+    # 出荷予定日（=発送日。CSV作成時に当日が入る）→作成日の新しい順
+    shipped.sort(key=lambda o: ((o.get("ship_date") or ""), (o.get("created_at") or "")),
+                 reverse=True)
+    opts = {}
+    for o in shipped[:30]:
+        d = (o.get("ship_date") or o.get("order_date") or "").strip()
+        label = f'{o["customer_name"]}様　{o["product_name"]}　{o["tracking_no"]}'
+        opts[(f"{d}　" if d else "") + label] = o
+    pick = st.selectbox("発送した注文を選ぶ", list(opts.keys()), key="ship_history_pick")
+    o = opts[pick]
+    tnos = [t.strip() for t in (o["tracking_no"] or "").split(",") if t.strip()]
+    tno = "\n".join(tnos)
+    if len(tnos) > 1:       # 30kgを3個など、複数の荷物に分けた発送
+        msg = (f"クロネコヤマト：{len(tnos)}個口に分けて手配いたしました！\n"
+               + "\n".join(f"・{t}" for t in tnos)
+               + "\n到着まで今しばらくお待ちくださいませ✨")
+    else:
+        msg = (f"クロネコヤマト：{tno}にて手配いたしました！"
+               "到着まで今しばらくお待ちくださいませ✨")
+    st.caption("伝票番号（タップでコピー／追跡用）")
+    st.code(tno, language=None)
+    st.caption("お客様へ送る文面（右上のコピーで全文コピー→そのまま貼り付け）")
+    st.code(msg, language=None)
+
+
+# 一覧は一度に全部描くと、操作のたびに数百個の部品を作り直して重くなるので、少しずつ出す
+LIST_PAGE = 30
+
+
+def _shown_count(key: str, signature: str) -> int:
+    """一覧に今出す件数。検索や絞り込みを変えたら最初の件数に戻す。"""
+    if st.session_state.get(f"{key}_sig") != signature:
+        st.session_state[f"{key}_sig"] = signature
+        st.session_state[key] = LIST_PAGE
+    return st.session_state.get(key, LIST_PAGE)
+
+
+def _set_shown(key: str, n: int) -> None:
+    st.session_state[key] = n
+
+
+def _more_buttons(key: str, shown: int, total: int, unit: str) -> None:
+    if total <= shown:
+        return
+    st.caption(f"{shown} / {total} {unit}を表示しています（検索は全件が対象です）")
+    c1, c2 = st.columns(2)
+    c1.button("もっと見る", key=f"{key}_more", use_container_width=True,
+              on_click=_set_shown, args=(key, shown + LIST_PAGE))
+    c2.button(f"すべて表示（{total}{unit}）", key=f"{key}_all", use_container_width=True,
+              on_click=_set_shown, args=(key, total))
+
+
+def _cancelled_list(q: str) -> None:
+    """取り消した注文の一覧。「戻す」で元の状態に戻る。"""
+    items = db.list_cancelled_orders()
+    if q.strip():
+        key = logic.normalize_text(q)
+        items = [x for x in items
+                 if key in logic.normalize_text(x.get("customer_name") or "")
+                 or key in logic.normalize_text(x.get("product_name") or "")]
+    st.caption(f"{len(items)} 件　（精米量・売上・在庫には数えません）")
+    shown = _shown_count("cxl_n", q.strip())
+    for x in items[:shown]:
+        c1, c2 = st.columns([6, 1.1])
+        c1.markdown(
+            f'<div class="o-card"><span class="o-name">{x.get("customer_name", "")} 様</span>'
+            f'<div class="o-line">{x.get("product_name", "")} × {x.get("qty") or 1}</div>'
+            f'<div class="o-meta">注文日 {x.get("order_date") or "-"}／'
+            f'取り消し {str(x.get("cancelled_at", ""))[:10].replace("-", "/")}</div></div>',
+            unsafe_allow_html=True)
+        if c2.button("↩ 戻す", key=f'rs{x.get("cancelled_at")}', use_container_width=True):
+            err = db.restore_order(x["cancelled_at"])
+            if err:
+                st.error(err)
+            else:
+                st.toast("注文を元に戻しました", icon="✅")
+                st.rerun(scope="fragment")
+    _more_buttons("cxl_n", shown, len(items), "件")
+
+
+def _order_meta(o) -> str:
+    return (f'<div class="o-meta">注文日 {o["order_date"] or "-"}／'
+            f'出荷予定 {o["ship_date"] or "-"}</div>')
+
+
+def _order_row(o) -> None:
+    """検索結果・出荷済みの一覧の1件。どの状態の注文でも、ここから直せる。"""
+    c1, c2 = st.columns([6, 1.1])
+    c1.markdown(ui.order_card(o, _order_meta(o)), unsafe_allow_html=True)
+    with c2.popover("操作", use_container_width=True):
+        if st.button("✎ 編集", key=f'oe{o["id"]}', use_container_width=True):
+            dlg_edit_order(o)
+        if o["status"] == "milled":
+            if st.button("↩ 精米待ちに戻す", key=f'ou{o["id"]}', use_container_width=True):
+                db.update_order_status([o["id"]], "pending")
+                st.rerun(scope="fragment")
+        if o["status"] != "shipped":
+            if st.button("✓ 出荷済みにする", key=f'os{o["id"]}', use_container_width=True,
+                         help="この1件だけを、伝票番号もお店への発送連絡もなしで出荷済みにします"):
+                db.update_order_status([o["id"]], "shipped")
+                st.rerun(scope="fragment")
+        else:
+            if st.button("🔁 再送する（未出荷に戻す）", key=f'ob{o["id"]}', use_container_width=True,
+                         help="伝票番号をクリアして未出荷に戻します。住所などを直したい場合は「✎ 編集」から。"
+                              "「発送」で新しい送り状を発行できます。"):
+                db.update_order(o["id"], {"status": "milled", "tracking_no": ""})
+                st.rerun(scope="fragment")
+            # 出荷済みの取り消しは少ないので、押し間違えないように「操作」の中に置く
+            if st.button("✕ 注文を取り消し", key=f'od{o["id"]}', use_container_width=True):
+                dlg_cancel_order(o)
+    if o["status"] != "shipped":
+        if c2.button("取り消し", key=f'od{o["id"]}', use_container_width=True):
+            dlg_cancel_order(o)
+
+
+def _order_list(orders: list, key: str, signature: str) -> None:
+    shown = _shown_count(key, signature)
+    for o in orders[:shown]:
+        _order_row(o)
+    _more_buttons(key, shown, len(orders), "件")
+
+
+def _order_search(q: str, orders_all: list) -> None:
+    """検索結果。未出荷・出荷済み・取り消しを区別せず、全部の注文から探す。"""
+    key = logic.normalize_text(q)
+    hits = [o for o in orders_all
+            if key in logic.normalize_text(o["customer_name"])
+            or key in logic.normalize_text(o["product_name"])]
+    hits.sort(key=lambda o: o["status"] == "shipped")      # 未出荷を先に（中の並びはそのまま）
+    c1, c2 = st.columns([4, 1.3])
+    c1.caption(f"「{q}」の検索結果　{len(hits)} 件（未出荷・出荷済みの全部から）")
+    c2.button("✕ 検索をやめる", key="oq_clear", use_container_width=True,
+              on_click=lambda: st.session_state.update(oq=""))
+    _order_list(hits, "ord_n", q)
+    if any(key in logic.normalize_text(x.get("customer_name") or "")
+           or key in logic.normalize_text(x.get("product_name") or "")
+           for x in db.list_cancelled_orders()):
+        ui.section("取り消した注文")
+        _cancelled_list(q)
+
+
+ORDER_TABS = {"mill": "1 精米", "ship": "2 発送", "pickup": "3 集荷",
+              "done": "出荷済み", "cancel": "取り消し"}
+
+
+def _goto_tab(tab: str) -> None:
+    st.session_state["ord_tab"] = tab
+
+
 @st.fragment
-def view_home():
+def view_orders():
+    """注文が入ってから発送するまでを、この1画面で行う（以前の「ホーム」と「注文」をまとめたもの）。"""
     orders_all = db.list_orders()
     unshipped = _unshipped(orders_all)
     pending = [o for o in unshipped if o["status"] == "pending"]
     summary = logic.milling_summary(pending)
 
-    # ---- 今日のようす（サマリ） ----
+    # ---- いまの量 ----
     genmai = [o for o in pending if o["category"] == "玄米"]
     genmai_kg = sum((o["weight_kg"] or 0) * (o["qty"] or 1) for o in genmai)
-    m1, m2, m3 = st.columns(3)
-    m1.metric("精米", f"{summary['total_kg']:g} kg")
-    m2.metric("玄米", f"{genmai_kg:g} kg", help="精米不要。そのまま用意してください")
-    m3.metric("発送待ち", f"{len(unshipped)} 件")
+    with st.container(key="ordsum"):
+        m1, m2, m3 = st.columns(3)
+        m1.metric("精米する量", f"{summary['total_kg']:g} kg")
+        m2.metric("玄米", f"{genmai_kg:g} kg", help="精米不要。そのまま用意してください")
+        m3.metric("未出荷", f"{len(unshipped)} 件")
     _month_end_banner()
-    # ---- ステップバー：いまのステップだけを大きく表示する ----
-    n_mill =sum(1 for o in pending if o["needs_milling"] or o["category"] == "複合")
-    n_ship = len(unshipped)
-    HOME_STEPS = {1: "注文を集める", 2: "精米", 3: "送り状", 4: "出荷確定", 5: "集荷"}
-    _step_cnt = {2: n_mill, 3: n_ship, 4: n_ship}
-    if "home_step" not in st.session_state:
-        st.session_state["home_step"] = 2 if n_mill else (3 if n_ship else 1)
 
-    def _step_label(i: int) -> str:
-        c = _step_cnt.get(i, 0)
-        return f"{i} {HOME_STEPS[i]}" + (f"（{c}）" if c else "")
-
-    with st.container(key="stepbar"):
-        _picked = st.segmented_control("ステップ", list(HOME_STEPS), format_func=_step_label,
-                                       key="home_step", label_visibility="collapsed")
-    # 同じボタンをもう一度押して選択が外れても、表示中のステップは変えない
-    if _picked:
-        st.session_state["home_step_last"] = _picked
-    cur_step = _picked or st.session_state.get("home_step_last", 1)
-    _hint = None
-    if n_mill and cur_step != 2:
-        _hint = (2, f"精米が必要な注文が {n_mill} 件あります")
-    elif n_ship and cur_step not in (3, 4):
-        _hint = (3, f"発送待ちの注文が {n_ship} 件あります。送り状を作りましょう")
-    if _hint:
-        h1, h2 = st.columns([4, 1.2])
-        h1.info(f"👉 次にやること：{_hint[1]}")
-        h2.button(f"{HOME_STEPS[_hint[0]]}へ", key="home_next", use_container_width=True,
-                  on_click=lambda s=_hint[0]: st.session_state.update(home_step=s))
-    st.markdown("<style>" + "".join(f".st-key-hstep{i}{{display:none !important}}"
-                                    for i in HOME_STEPS if i != cur_step) + "</style>",
-                unsafe_allow_html=True)
-
-    with st.container(key="hstep1"):
-        ui.step(1, "注文を集める",
-                "BASE・Shopifyはボタン1つで自動取込。LINE・コメフルの注文は手で追加します", first=True)
-        a1, a2, a3, a4 = st.columns(4)
-        if a1.button("⟳ BASE取込", use_container_width=True):
+    # ---- 注文をさがす・集める（どの段階を見ていても使える） ----
+    with st.container(key="ordbar"):
+        a1, a2, a3, a4, a5 = st.columns([2.5, 1.25, 1.2, 1.35, 1])
+        q = a1.text_input("検索", placeholder="🔍 お客様名・商品名で検索",
+                          key="oq", label_visibility="collapsed").strip()
+        if a2.button("＋ 注文追加", use_container_width=True, type="primary"):
+            dlg_add_order()
+        if a3.button("⟳ BASE取込", use_container_width=True):
             cfg = db.get_setting("base_config") or {}
             if not cfg.get("refresh_token"):
                 st.warning("設定タブでBASE連携を登録してください。")
@@ -934,7 +1065,7 @@ def view_home():
                         return False, r["error"]
                     return True, f"未発送{r.get('target', 0)}件中、新規 {r['added']} 件を取込みました"
                 _run_bg("BASEの注文取込", _imp_base, lock_name="orders")
-        if a2.button("⟳ Shopify取込", use_container_width=True):
+        if a4.button("⟳ Shopify取込", use_container_width=True):
             if not shopify_api.is_configured():
                 st.warning("設定タブでShopify連携を登録してください。")
             else:
@@ -944,12 +1075,30 @@ def view_home():
                         return False, r["error"]
                     return True, f"{r.get('read', 0)}件を読み込み、新規 {r['added']} 件を取込みました"
                 _run_bg("Shopifyの注文取込", _imp_shop, lock_name="orders")
-        if a3.button("＋ 注文追加", use_container_width=True):
-            dlg_add_order()
-        if a4.button("CSV取込", use_container_width=True):
+        if a5.button("CSV取込", use_container_width=True):
             dlg_csv_import()
 
-    # ======= STEP 2｜精米する =======
+    # ---- 段階の切り替え。数字は、その段階で待っている注文の件数 ----
+    n_mill = sum(1 for o in pending if o["needs_milling"] or o["category"] == "複合")
+    counts = {"mill": n_mill, "ship": len(unshipped)}
+    # 開いたときは、待っている作業がある段階から始める。一度選んだあとは変えない。
+    # 毎回入れ直すのは、件数で表示名が変わったり同じボタンをもう一度押したりすると、選択が外れるため
+    last = st.session_state.get("ord_tab_last") or ("mill" if n_mill or not unshipped else "ship")
+    tab = st.session_state["ord_tab"] = st.session_state.get("ord_tab") or last
+    st.session_state["ord_tab_last"] = tab
+    with st.container(key="stepbar"):
+        st.segmented_control(
+            "段階", list(ORDER_TABS), key="ord_tab", label_visibility="collapsed",
+            format_func=lambda t: ORDER_TABS[t] + (f" ({counts[t]})" if counts.get(t) else ""))
+
+    # 精米・発送・集荷は、見ていない間も裏で描いておく（発送のチェックや集荷の入力が消えないように）
+    hide = [f"ostep_{t}" for t in ("mill", "ship", "pickup") if q or t != tab] + (["stepbar"] if q else [])
+    st.markdown("<style>" + "".join(f".st-key-{k}{{display:none !important}}" for k in hide) + "</style>",
+                unsafe_allow_html=True)
+    if q:
+        _order_search(q, orders_all)
+
+    # ======= 1 精米 =======
     groups: dict[str, dict] = {}
     for o in pending:
         qty = o["qty"] or 1
@@ -978,15 +1127,18 @@ def view_home():
 
     checks = [o for o in pending
               if o["category"] == "複合" and not o["milling_kg_override"]]
-    with st.container(key="hstep2"):
-        ui.step(2, "精米する",
-                "精米が終わったら「精米完了」→ 発送待ちに移ります。玄米・やさいは精米不要なので、そのまま用意してください",
+    with st.container(key="ostep_mill"):
+        ui.step(1, "精米する",
+                "精米が終わったら「精米完了」を押します。玄米・やさいは精米不要なので、そのまま用意してください",
                 done=bool(unshipped) and not groups and not checks)
 
-        if not groups and not prep_groups and not checks:
+        if not groups and not checks:
             if unshipped:
-                st.success("精米・用意は完了しています。次は ❸ 送り状づくりへ")
-            else:
+                d1, d2 = st.columns([3, 1])
+                d1.success("精米は終わっています。次は発送です")
+                d2.button("発送へ", key="mill_to_ship", use_container_width=True,
+                          on_click=_goto_tab, args=("ship",))
+            elif not prep_groups:
                 st.caption("注文を取り込むと、ここに精米する量が表示されます。")
         for key, g in sorted(groups.items(), key=lambda x: -x[1]["kg"]):
             c1, c2 = st.columns([3, 1])
@@ -1015,17 +1167,20 @@ def view_home():
             if c2.button("入力する", key=f'fix{o["id"]}', use_container_width=True):
                 dlg_edit_order(o)
 
-    # ======= STEP 3｜送り状を作る =======
-    with st.container(key="hstep3"):
-        ui.step(3, "送り状を作る（ヤマト）",
-                "出荷する注文を選んで「ヤマトCSV作成」→ B2クラウドに取り込んで印刷します")
+    # ======= 2 発送（選ぶ → 送り状 → 確定） =======
+    with st.container(key="ostep_ship"):
+        ui.step(2, "発送する", "注文を選ぶ → 送り状を印刷する → 出荷を確定する、の順に進めます")
 
+        ship_orders = [o for o in unshipped if not o.get("handover")]
+        hand_orders = [o for o in unshipped if o.get("handover")]
         sel_ids = []
         if not unshipped:
-            st.caption("発送待ちの注文はありません。")
+            st.caption("未出荷の注文はありません。")
+        elif not ship_orders:
+            st.caption("送り状が必要な注文はありません（手渡しのみ）。")
         else:
-            ship_orders = [o for o in unshipped if not o.get("handover")]
-            hand_orders = [o for o in unshipped if o.get("handover")]
+            ui.section("① 出荷する注文を選ぶ",
+                       "チェックを入れた注文だけが、送り状と出荷確定の対象になります。精米待ちは最初は外れています")
 
             # チェックの初期値は「精米済みだけ入れる」。精米待ちは外した状態から始まる
             # （状態が変わったらキーも変わり、初期値に戻る）。
@@ -1038,25 +1193,20 @@ def view_home():
                         True if mode == "all" else
                         False if mode == "none" else o["status"] == "milled")
 
-            if ship_orders:
-                st.caption("出荷する注文（チェックを入れた注文だけが、送り状の発行と出荷確定の対象になります。"
-                           "精米待ちは最初は外れています）")
-                _k1, _k2, _k3 = st.columns(3)
-                _k1.button("☑ 一括チェック", key="sel_all", use_container_width=True,
-                           on_click=_set_checks, args=("all",))
-                _k2.button("☐ 一括チェック解除", key="sel_none", use_container_width=True,
-                           on_click=_set_checks, args=("none",))
-                _k3.button("精米済みだけチェック", key="sel_milled", use_container_width=True,
-                           on_click=_set_checks, args=("milled",))
-            else:
-                st.caption("送り状が必要な注文はありません（手渡しのみ）。")
+            _k1, _k2, _k3 = st.columns(3)
+            _k1.button("☑ 一括チェック", key="sel_all", use_container_width=True,
+                       on_click=_set_checks, args=("all",))
+            _k2.button("☐ 一括チェック解除", key="sel_none", use_container_width=True,
+                       on_click=_set_checks, args=("none",))
+            _k3.button("精米済みだけチェック", key="sel_milled", use_container_width=True,
+                       on_click=_set_checks, args=("milled",))
             for o in ship_orders:
                 c1, c2, c3 = st.columns([0.5, 4.7, 1.1])
                 st.session_state.setdefault(_sel_key(o), o["status"] == "milled")
                 checked = c1.checkbox(" ", key=_sel_key(o), label_visibility="collapsed")
                 if checked:
                     sel_ids.append(o["id"])
-                c2.markdown(ui.order_card(o), unsafe_allow_html=True)
+                c2.markdown(ui.order_card(o, _order_meta(o)), unsafe_allow_html=True)
                 with c3.popover("操作", use_container_width=True):
                     if st.button("✎ 編集", key=f'e{o["id"]}', use_container_width=True):
                         dlg_edit_order(o)
@@ -1064,9 +1214,14 @@ def view_home():
                         if st.button("↩ 精米待ちに戻す", key=f'um{o["id"]}', use_container_width=True):
                             db.update_order_status([o["id"]], "pending")
                             st.rerun(scope="fragment")
+                    if st.button("✓ 出荷済みにする", key=f's1_{o["id"]}', use_container_width=True,
+                                 help="この1件だけを、伝票番号もお店への発送連絡もなしで出荷済みにします"):
+                        db.update_order_status([o["id"]], "shipped")
+                        st.rerun(scope="fragment")
                 if c3.button("取り消し", key=f'x{o["id"]}', use_container_width=True):
                     dlg_cancel_order(o)
 
+            ui.section("② 送り状を印刷する（ヤマト）")
             sender = db.get_setting("sender") or {}
             if not sender.get("name"):
                 st.warning("送り主が未設定です（設定タブで登録してください）")
@@ -1145,59 +1300,43 @@ def view_home():
                         use_container_width=True,
                     )
 
-            # ===== 手渡しの注文（送り状なし）=====
-            if hand_orders:
-                ui.section("手渡しの注文（送り状なし）",
-                           "直接お渡しする注文です。送り状の作成・印刷・配送はありません")
-                for o in hand_orders:
-                    h1, h2 = st.columns([6, 1.1])
-                    h1.markdown(ui.order_card(o), unsafe_allow_html=True)
-                    with h2.popover("操作", use_container_width=True):
-                        if st.button("✎ 編集", key=f'he{o["id"]}', use_container_width=True):
-                            dlg_edit_order(o)
-                        if o["status"] == "milled":
-                            if st.button("↩ 精米待ちに戻す", key=f'hum{o["id"]}',
-                                         use_container_width=True):
-                                db.update_order_status([o["id"]], "pending")
-                                st.rerun(scope="fragment")
-                    if h2.button("取り消し", key=f'hx{o["id"]}', use_container_width=True):
-                        dlg_cancel_order(o)
-                if st.button(f"🤝 手渡しで完了にする（{len(hand_orders)}件）",
-                             use_container_width=True,
-                             help="送り状なしで出荷済みにします。BASEの注文は発送完了も送ります。"):
-                    def _hand_done(orders=[dict(o) for o in hand_orders]):
-                        msgs, komeful_flag = [], False
-                        for o in orders:
-                            res = shipping.dispatch_to_channel(o)
-                            if res is not None:
-                                ok, msg = res
-                                msgs.append(("✓ " if ok else "⚠ ") + f'{o["customer_name"]}様：{msg}')
-                            elif o["channel"] == "komeful":
-                                komeful_flag = True
-                        db.update_order_status([o["id"] for o in orders], "shipped")
-                        text = f"{len(orders)} 件を手渡し完了（出荷済み）にしました。" + " ".join(msgs)
-                        if komeful_flag:
-                            text += "（コメフルの注文は、コメフル側で出荷処理をしてください）"
-                        return True, text
-                    _run_bg(f"手渡し{len(hand_orders)}件を完了", _hand_done, lock_name="orders")
+            ui.section("③ 出荷を確定する",
+                       "送り状を印刷できたら押します。伝票番号を取り込んで出荷済みにし、BASE・Shopifyにも反映します")
+            # 出荷確定するのは、①でチェックが入っている注文だけ（外した人・精米前の人は確定しない）
+            _sel_set = set(sel_ids)
+            _n_wait = sum(1 for o in unshipped if o["id"] in _sel_set and o["status"] == "pending")
+            if _n_wait:
+                st.warning(f"精米待ちのままの注文が{_n_wait}件、選択に入っています。"
+                           "精米がまだの人は、①のチェックを外してください（外した人は出荷確定しません）。")
+            if st.button(f"B2から伝票番号を取得して出荷完了（選んだ{len(sel_ids)}件だけ）", type="primary",
+                         use_container_width=True, disabled=not sel_ids,
+                         help="①でチェックを入れた注文だけを対象に、PCの常駐プログラムがB2クラウドから発行済データを取得し、照合→伝票番号記録→出荷完了→BASE反映まで自動処理します。チェックを外した人は出荷確定されません（PCが起動している必要があります）"):
+                _start_agent("b2_fetch_request", "b2_fetch_progress", "b2_fetch_result",
+                             "伝票番号の取得・出荷確定",
+                             payload_key="b2_fetch_payload", payload={"order_ids": list(sel_ids)})
 
-    # ======= STEP 4｜出荷を確定する =======
-    with st.container(key="hstep4"):
-        ui.step(4, "出荷を確定する",
-                "B2クラウドで印刷できたら押すだけ。伝票番号を取り込んで出荷完了にし、BASEにも自動反映します")
-
-        # 出荷確定するのは、STEP 3 でチェックが入っている注文だけ（外した人・精米前の人は確定しない）
-        _sel_set = set(sel_ids)
-        _n_wait = sum(1 for o in unshipped if o["id"] in _sel_set and o["status"] == "pending")
-        if _n_wait:
-            st.warning(f"精米待ちのままの注文が{_n_wait}件、選択に入っています。"
-                       "精米がまだの人は、STEP 3 のチェックを外してください（外した人は出荷確定しません）。")
-        if st.button(f"B2から伝票番号を取得して出荷完了（選んだ{len(sel_ids)}件だけ）", type="primary",
-                     use_container_width=True, disabled=not sel_ids,
-                     help="STEP 3 でチェックを入れた注文だけを対象に、PCの常駐プログラムがB2クラウドから発行済データを取得し、照合→伝票番号記録→出荷完了→BASE反映まで自動処理します。チェックを外した人は出荷確定されません（PCが起動している必要があります）"):
-            _start_agent("b2_fetch_request", "b2_fetch_progress", "b2_fetch_result",
-                         "伝票番号の取得・出荷確定",
-                         payload_key="b2_fetch_payload", payload={"order_ids": list(sel_ids)})
+            with st.expander("その他の確定方法（自動取得が使えないとき）"):
+                if st.button("発行済データCSVを手動で取り込む", use_container_width=True):
+                    dlg_confirm_shipment()
+                if st.button(f"✓ 選択中の{len(sel_ids)}件を伝票番号なしで出荷完了",
+                             use_container_width=True, disabled=not sel_ids,
+                             help="伝票番号は記録されませんが、出荷済みにしてBASEへ発送完了を送ります"):
+                    targets = [o for o in unshipped if o["id"] in set(sel_ids)]
+                    msgs, komeful_flag = [], False
+                    for o in targets:
+                        res = shipping.dispatch_to_channel(o)
+                        if res is not None:
+                            ok, msg = res
+                            msgs.append(("✓ " if ok else "⚠ ") + f' {o["customer_name"]}様：{msg}')
+                        elif o["channel"] == "komeful":
+                            komeful_flag = True
+                    db.update_order_status(sel_ids, "shipped")
+                    st.success(f"{len(sel_ids)} 件を出荷済みにしました。")
+                    for m in msgs:
+                        st.write(m)
+                    if komeful_flag:
+                        st.link_button("コメフルの出荷処理を開く", komeful.SELLER_URL, use_container_width=True)
+                    st.rerun(scope="fragment")
 
         b2res = db.get_setting("b2_fetch_result")
         if b2res and not b2res.get("pending"):
@@ -1205,35 +1344,51 @@ def view_home():
             st.caption(f'{icon} 前回の自動取得（{b2res.get("at","")}）：{b2res.get("summary","")}')
             for m in b2res.get("messages", []):
                 st.caption(m)
+            st.caption("伝票番号は「出荷済み」から、お客様へ送る文面ごとコピーできます。")
 
-        with st.expander("その他の確定方法（自動取得が使えないとき）"):
-            if st.button("発行済データCSVを手動で取り込む", use_container_width=True):
-                dlg_confirm_shipment()
-            if st.button(f"✓ 選択中の{len(sel_ids)}件を伝票番号なしで出荷完了",
-                         use_container_width=True, disabled=not sel_ids,
-                         help="伝票番号は記録されませんが、出荷済みにしてBASEへ発送完了を送ります"):
-                targets = [o for o in unshipped if o["id"] in set(sel_ids)]
-                msgs, komeful_flag = [], False
-                for o in targets:
-                    res = shipping.dispatch_to_channel(o)
-                    if res is not None:
-                        ok, msg = res
-                        msgs.append(("✓ " if ok else "⚠ ") + f' {o["customer_name"]}様：{msg}')
-                    elif o["channel"] == "komeful":
-                        komeful_flag = True
-                db.update_order_status(sel_ids, "shipped")
-                st.success(f"{len(sel_ids)} 件を出荷済みにしました。")
-                for m in msgs:
-                    st.write(m)
-                if komeful_flag:
-                    st.link_button("コメフルの出荷処理を開く", komeful.SELLER_URL, use_container_width=True)
-                st.rerun(scope="fragment")
+        # ===== 手渡しの注文（送り状なし）=====
+        if hand_orders:
+            ui.section("手渡しの注文（送り状なし）",
+                       "直接お渡しする注文です。送り状の作成・印刷・配送はありません")
+            for o in hand_orders:
+                h1, h2 = st.columns([6, 1.1])
+                h1.markdown(ui.order_card(o, _order_meta(o)), unsafe_allow_html=True)
+                with h2.popover("操作", use_container_width=True):
+                    if st.button("✎ 編集", key=f'he{o["id"]}', use_container_width=True):
+                        dlg_edit_order(o)
+                    if o["status"] == "milled":
+                        if st.button("↩ 精米待ちに戻す", key=f'hum{o["id"]}',
+                                     use_container_width=True):
+                            db.update_order_status([o["id"]], "pending")
+                            st.rerun(scope="fragment")
+                    if st.button("✓ 出荷済みにする", key=f's2_{o["id"]}', use_container_width=True,
+                                 help="この1件だけを、伝票番号もお店への発送連絡もなしで出荷済みにします"):
+                        db.update_order_status([o["id"]], "shipped")
+                        st.rerun(scope="fragment")
+                if h2.button("取り消し", key=f'hx{o["id"]}', use_container_width=True):
+                    dlg_cancel_order(o)
+            if st.button(f"🤝 手渡しで完了にする（{len(hand_orders)}件）",
+                         use_container_width=True,
+                         help="送り状なしで出荷済みにします。BASEの注文は発送完了も送ります。"):
+                def _hand_done(orders=[dict(o) for o in hand_orders]):
+                    msgs, komeful_flag = [], False
+                    for o in orders:
+                        res = shipping.dispatch_to_channel(o)
+                        if res is not None:
+                            ok, msg = res
+                            msgs.append(("✓ " if ok else "⚠ ") + f'{o["customer_name"]}様：{msg}')
+                        elif o["channel"] == "komeful":
+                            komeful_flag = True
+                    db.update_order_status([o["id"] for o in orders], "shipped")
+                    text = f"{len(orders)} 件を手渡し完了（出荷済み）にしました。" + " ".join(msgs)
+                    if komeful_flag:
+                        text += "（コメフルの注文は、コメフル側で出荷処理をしてください）"
+                    return True, text
+                _run_bg(f"手渡し{len(hand_orders)}件を完了", _hand_done, lock_name="orders")
 
-        _recent_shipments(orders_all)
-
-    # ---- ステップ5：集荷を依頼する ----
-    with st.container(key="hstep5"):
-        ui.step(5, "集荷を依頼する",
+    # ======= 3 集荷 =======
+    with st.container(key="ostep_pickup"):
+        ui.step(3, "集荷を依頼する",
                 "送り状を貼ったら、ヤマトに集荷を依頼します。日時を選ぶだけ。個数は自動で入ります")
 
         p1, p2, p3 = st.columns([2, 2, 1])
@@ -1285,153 +1440,14 @@ def view_home():
             icon = "✓" if pres.get("ok") else "⚠"
             st.caption(f'{icon} 前回の集荷依頼（{pres.get("at","")}）：{pres.get("summary","")}')
 
-
-def _recent_shipments(orders_all) -> None:
-    """発送済み（伝票番号あり）の履歴から、伝票番号と連絡文面をコピーする。"""
-    ui.section("最近の発送（伝票番号をお客様へ）",
-               "発送済みの注文を選ぶと、そのままLINE等に貼れる文面をコピーできます")
-    shipped = [o for o in orders_all
-               if o["status"] == "shipped" and (o.get("tracking_no") or "").strip()]
-    if not shipped:
-        st.caption("伝票番号つきの発送はまだありません。"
-                   "PC・アプリで出荷を確定すると、ここに履歴が出ます。")
-        return
-    # 出荷予定日（=発送日。CSV作成時に当日が入る）→作成日の新しい順
-    shipped.sort(key=lambda o: ((o.get("ship_date") or ""), (o.get("created_at") or "")),
-                 reverse=True)
-    opts = {}
-    for o in shipped[:30]:
-        d = (o.get("ship_date") or o.get("order_date") or "").strip()
-        label = f'{o["customer_name"]}様　{o["product_name"]}　{o["tracking_no"]}'
-        opts[(f"{d}　" if d else "") + label] = o
-    pick = st.selectbox("発送した注文を選ぶ", list(opts.keys()), key="ship_history_pick")
-    o = opts[pick]
-    tnos = [t.strip() for t in (o["tracking_no"] or "").split(",") if t.strip()]
-    tno = "\n".join(tnos)
-    if len(tnos) > 1:       # 30kgを3個など、複数の荷物に分けた発送
-        msg = (f"クロネコヤマト：{len(tnos)}個口に分けて手配いたしました！\n"
-               + "\n".join(f"・{t}" for t in tnos)
-               + "\n到着まで今しばらくお待ちくださいませ✨")
-    else:
-        msg = (f"クロネコヤマト：{tno}にて手配いたしました！"
-               "到着まで今しばらくお待ちくださいませ✨")
-    st.caption("伝票番号（タップでコピー／追跡用）")
-    st.code(tno, language=None)
-    st.caption("お客様へ送る文面（右上のコピーで全文コピー→そのまま貼り付け）")
-    st.code(msg, language=None)
-
-
-# 一覧は一度に全部描くと、操作のたびに数百個の部品を作り直して重くなるので、少しずつ出す
-LIST_PAGE = 30
-
-
-def _shown_count(key: str, signature: str) -> int:
-    """一覧に今出す件数。検索や絞り込みを変えたら最初の件数に戻す。"""
-    if st.session_state.get(f"{key}_sig") != signature:
-        st.session_state[f"{key}_sig"] = signature
-        st.session_state[key] = LIST_PAGE
-    return st.session_state.get(key, LIST_PAGE)
-
-
-def _set_shown(key: str, n: int) -> None:
-    st.session_state[key] = n
-
-
-def _more_buttons(key: str, shown: int, total: int, unit: str) -> None:
-    if total <= shown:
-        return
-    st.caption(f"{shown} / {total} {unit}を表示しています（検索は全件が対象です）")
-    c1, c2 = st.columns(2)
-    c1.button("もっと見る", key=f"{key}_more", use_container_width=True,
-              on_click=_set_shown, args=(key, shown + LIST_PAGE))
-    c2.button(f"すべて表示（{total}{unit}）", key=f"{key}_all", use_container_width=True,
-              on_click=_set_shown, args=(key, total))
-
-
-# ===========================================================================
-# 📋 注文（一覧・検索・編集）
-# ===========================================================================
-@st.fragment
-def view_orders():
-    top1, top2 = st.columns([4, 1.3])
-    q = top1.text_input("検索", placeholder="🔍 お客様名・商品名で検索",
-                        key="oq", label_visibility="collapsed")
-    if top2.button("＋ 注文追加", use_container_width=True, type="primary"):
-        dlg_add_order()
-    flt = st.segmented_control(
-        "状態", ["未出荷", "出荷済み", "すべて", "取り消し"], default="未出荷",
-        key="oflt", label_visibility="collapsed",
-    ) or "未出荷"
-    if flt == "取り消し":
-        _cancelled_list(q)
-        return
-
-    orders = db.list_orders()
-    if flt == "未出荷":
-        orders = _unshipped(orders)
-    elif flt == "出荷済み":
-        orders = [o for o in orders if o["status"] == "shipped"]
-    if q.strip():
-        key = logic.normalize_text(q)
-        orders = [o for o in orders
-                  if key in logic.normalize_text(o["customer_name"])
-                  or key in logic.normalize_text(o["product_name"])]
-
-    st.caption(f"{len(orders)} 件")
-    shown = _shown_count("ord_n", f"{flt}|{q.strip()}")
-    for o in orders[:shown]:
-        c1, c2 = st.columns([6, 1.1])
-        meta = f'<div class="o-meta">注文日 {o["order_date"] or "-"}／出荷予定 {o["ship_date"] or "-"}</div>'
-        c1.markdown(ui.order_card(o, meta), unsafe_allow_html=True)
-        with c2.popover("操作", use_container_width=True):
-            if st.button("✎ 編集", key=f'oe{o["id"]}', use_container_width=True):
-                dlg_edit_order(o)
-            if o["status"] != "shipped":
-                if st.button("✓ 出荷済みにする", key=f'os{o["id"]}', use_container_width=True):
-                    db.update_order_status([o["id"]], "shipped")
-                    st.rerun(scope="fragment")
-            else:
-                if st.button("🔁 再送する（未出荷に戻す）", key=f'ob{o["id"]}', use_container_width=True,
-                             help="伝票番号をクリアして未出荷に戻します。住所などを直したい場合は「✎ 編集」から。"
-                                  "ホーム画面の「送り状を作る」で新しい送り状を発行できます。"):
-                    db.update_order(o["id"], {"status": "milled", "tracking_no": ""})
-                    st.rerun(scope="fragment")
-            # 出荷済みの取り消しは少ないので、押し間違えないように「操作」の中に置く
-            if o["status"] == "shipped":
-                if st.button("✕ 注文を取り消し", key=f'od{o["id"]}', use_container_width=True):
-                    dlg_cancel_order(o)
-        if o["status"] != "shipped":
-            if c2.button("取り消し", key=f'od{o["id"]}', use_container_width=True):
-                dlg_cancel_order(o)
-    _more_buttons("ord_n", shown, len(orders), "件")
-
-
-def _cancelled_list(q: str) -> None:
-    """取り消した注文の一覧。「戻す」で元の状態に戻る。"""
-    items = db.list_cancelled_orders()
-    if q.strip():
-        key = logic.normalize_text(q)
-        items = [x for x in items
-                 if key in logic.normalize_text(x.get("customer_name") or "")
-                 or key in logic.normalize_text(x.get("product_name") or "")]
-    st.caption(f"{len(items)} 件　（精米量・売上・在庫には数えません）")
-    shown = _shown_count("cxl_n", q.strip())
-    for x in items[:shown]:
-        c1, c2 = st.columns([6, 1.1])
-        c1.markdown(
-            f'<div class="o-card"><span class="o-name">{x.get("customer_name", "")} 様</span>'
-            f'<div class="o-line">{x.get("product_name", "")} × {x.get("qty") or 1}</div>'
-            f'<div class="o-meta">注文日 {x.get("order_date") or "-"}／'
-            f'取り消し {str(x.get("cancelled_at", ""))[:10].replace("-", "/")}</div></div>',
-            unsafe_allow_html=True)
-        if c2.button("↩ 戻す", key=f'rs{x.get("cancelled_at")}', use_container_width=True):
-            err = db.restore_order(x["cancelled_at"])
-            if err:
-                st.error(err)
-            else:
-                st.toast("注文を元に戻しました", icon="✅")
-                st.rerun(scope="fragment")
-    _more_buttons("cxl_n", shown, len(items), "件")
+    # ======= 出荷済み・取り消し（件数が多いので、選んだときだけ描く） =======
+    if not q and tab == "done":
+        shipped = [o for o in orders_all if o["status"] == "shipped"]
+        _recent_shipments(orders_all)
+        ui.section("出荷済みの注文", f"{len(shipped)} 件")
+        _order_list(shipped, "ord_done_n", "done")
+    elif not q and tab == "cancel":
+        _cancelled_list("")
 
 
 # ===========================================================================
@@ -4563,11 +4579,9 @@ _auto_sync_history()
 _agent_progress()
 _notice_menu()
 ui.page_title(view)          # 画面名はメニューと同じ名前で、全画面そろえて出す
-if view == "ホーム":
+if view == "注文":
     _backup_notice()
     _docs_notice()
-    view_home()
-elif view == "注文":
     view_orders()
 elif view == "顧客":
     view_customers()
