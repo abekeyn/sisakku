@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-DEFAULTS = {"HIDDEN": 120, "IDLE": 600, "FORCE": 1200, "RENEW": 3000, "TICK": 5}   # 秒
+DEFAULTS = {"HIDDEN": 120, "IDLE": 300, "FORCE": 1200, "RENEW": 3000, "TICK": 5}   # 秒
 REMEMBER_SEC = 45 * 60
 
 
