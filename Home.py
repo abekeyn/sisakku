@@ -622,7 +622,7 @@ def _auto_sync_history():
 
 
 def _backup_notice() -> None:
-    """データの控え（PCが1日1回OneDriveへ保存）が止まっていたら、ホームで知らせる。"""
+    """データの控え（PCが1日1回OneDriveとGoogleドライブへ保存）が止まっていたら、ホームで知らせる。"""
     last = db.get_setting("backup_last")
     try:
         days = (datetime.now() - datetime.fromisoformat(last)).days if last else 0
@@ -630,7 +630,7 @@ def _backup_notice() -> None:
         return
     if days >= 4:
         st.warning(f"⚠️ データの控えが{days}日間取れていません。PCの電源が入っているか確認してください。"
-                   "PCがついているのに続く場合は、控えの仕組みの点検が必要です。")
+                   "PCがついているのに続く場合は、PCのGoogleドライブが動いているか確認してください。")
 
 
 def _docs_notice() -> None:

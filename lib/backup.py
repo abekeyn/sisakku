@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""データベース全体の控え（バックアップ）を1日1回、PCのOneDriveフォルダへ保存する。
+"""データベース全体の控え（バックアップ）を1日1回、PCのOneDriveフォルダとGoogleドライブへ保存する。
 
 - 実行：  .venv\\Scripts\\pythonw.exe -m lib.backup      （Windowsのタスク「阿部農園 毎日バックアップ」が呼ぶ）
 - 確認：  .venv\\Scripts\\python.exe -m lib.backup --check  （一番新しい控えが読めるか、件数はいくつか）
 - 保存先： data/backups/kome_YYYY-MM-DD.json.gz（1日1つ。新しい順に30個を残す）
+- ドライブ： 同じ控えと、Claudeとの会話・作業メモを「阿部農園_控え」へ写す（lib/drive_backup.py）
 
 業務のデータは読むだけで、書き込むのは「最後に控えを取った日時」（backup_last）だけ。
 この日時が古くなると、アプリのホームに知らせが出る。控えには顧客の住所や設定のパスワードが
@@ -23,7 +24,7 @@ from pathlib import Path
 from sqlalchemy import MetaData, create_engine, func, select, text
 from sqlalchemy.pool import NullPool
 
-from . import config, db
+from . import config, db, drive_backup
 
 BACKUP_DIR = config.ROOT / "data" / "backups"
 KEEP = 30
@@ -135,6 +136,7 @@ def main() -> int:
         return 0
     try:
         _log(run(force="--force" in sys.argv))
+        _log(drive_backup.run(files()))       # ドライブに写せなければ「控え済み」にせず、再試行とホームの知らせに任せる
         db.set_setting("backup_last", datetime.now().isoformat(timespec="seconds"))
         return 0
     except Exception as e:  # noqa: BLE001  失敗は記録に残し、タスクの再試行に任せる（接続先は記録しない）
