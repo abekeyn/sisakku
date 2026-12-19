@@ -1,4 +1,6 @@
 streamlit==1.58.0
+# starlette: 1.11 ではStreamlit 1.58の画像とZIPの配信が壊れる（2026-12-19確認）ため固定
+starlette==1.2.1
 pandas==3.0.3
 numpy==2.4.6
 SQLAlchemy==2.0.50
