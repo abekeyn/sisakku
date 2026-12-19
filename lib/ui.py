@@ -666,9 +666,27 @@ def render_header() -> None:
     )
 
 
-def _login_css() -> str:
-    """ログイン画面専用：濃紺のなめらかなグラデーション＋ロゴ背後の静かな光に、
-    蛍のようにふわっと点滅しながら漂う無数の光の粒を重ねる。"""
+@lru_cache(maxsize=1)
+def _weave_uri() -> str:
+    """ロゴの織り菱を、細い金の線だけで描いた紋様（ログイン画面の左に大きく敷く）。"""
+    r, bars = 34, []
+
+    def bar(x, y, w, h):        # 向かい合う2つの角だけを丸めた帯（ロゴと同じ形）
+        return (f"M{x} {y}H{x + w - r}Q{x + w} {y} {x + w} {y + r}V{y + h}"
+                f"H{x + r}Q{x} {y + h} {x} {y + h - r}Z")
+
+    for i in range(3):
+        o = i * 101
+        bars += [bar(o, 0, 86, 288), bar(303, o, 288, 86),
+                 bar(0, 303 + o, 288, 86), bar(303 + o, 303, 86, 288)]
+    svg = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='-130 -130 851 851'>"
+           "<g transform='rotate(38 295.5 295.5)' fill='none' stroke='#C9A24B' stroke-width='1.4'>"
+           f"<path d='{''.join(bars)}'/></g></svg>")
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
+
+
+def _login_motes() -> str:
+    """ログイン画面の左に漂う、蛍のような光の粒。"""
     motes = []
     # (left%, top%, サイズpx, 漂う周期s, 開始ずらしs)。小さめ・多めで蛍らしく散らす（下で大きさは1.5倍、周期とずらしは0.6倍にする）
     spots = [
@@ -687,32 +705,60 @@ def _login_css() -> str:
             f'width:{size * 1.5:g}px;height:{size * 1.5:g}px;'
             f'animation-duration:{dur * .6:.1f}s;animation-delay:-{delay * .6:.1f}s"></span>'
         )
+    return '<div class="login-motes">' + "".join(motes) + "</div>"
+
+
+def _login_css() -> str:
+    """ログイン画面専用。左に縦書きの言葉と織り菱の紋様、右に入力欄だけを置く左右分割。
+    スマホでは上下に並べる。鉄紺の地に、蛍のような光の粒がゆっくり漂う。"""
     return (
         """
         <style>
-        .stApp {
-            background:
-              radial-gradient(1100px 760px at 50% 16%,
-                #20215E 0%, #17184B 46%, #101138 78%, #0D0E2F 100%) !important;
-        }
+        .stApp { background: #17184B !important; }
         header[data-testid="stHeader"] { background: transparent !important; }
+
+        /* ===== 入力側（右）。PCは右44%、スマホは下に置く ===== */
         .block-container, [data-testid="stMainBlockContainer"] {
-            max-width: 440px !important;
-            padding-top: 7vh !important;
-            padding-bottom: 2rem !important;
+            box-sizing: border-box; min-height: 100vh; min-height: 100dvh;
+            width: 44vw !important; max-width: none !important;
+            margin: 0 0 0 auto !important;
+            padding: 0 clamp(40px, 7vw, 136px) !important;
+            display: flex; flex-direction: column; justify-content: center;
         }
-        /* ロゴの背後だけにそっと置く、にじむ金の光 */
-        .login-aura {
-            position: fixed; left:50%; top:18%; transform:translateX(-50%);
-            width: min(560px,86vw); height: 380px; z-index:0; pointer-events:none;
-            background: radial-gradient(ellipse at center,
-                rgba(201,162,75,.13) 0%, rgba(201,162,75,0) 62%);
-            filter: blur(10px);
+        .block-container > div { flex: 0 0 auto !important; height: auto !important; }
+        /* ===== 言葉と紋様（左） ===== */
+        .login-stage {
+            position: fixed; inset: 0 44vw 0 0; overflow: hidden; z-index: 0;
+            background: #101138; border-right: 1px solid rgba(201,162,75,.28);
+        }
+        .login-weave {
+            position: absolute; left: -16%; bottom: -24%;
+            width: min(112%, 118vh); aspect-ratio: 1; opacity: .34;
+            background: url("__WEAVE__") center / contain no-repeat;
+            /* 言葉に線が重ならないよう、右へ行くほど消す */
+            -webkit-mask-image: linear-gradient(90deg, #000 42%, transparent 68%);
+            mask-image: linear-gradient(90deg, #000 42%, transparent 68%);
+        }
+        .login-logo {
+            position: absolute; left: clamp(28px, 3.4vw, 60px); top: clamp(28px, 3.4vw, 60px);
+            height: clamp(76px, 7vw, 168px); width: auto; filter: brightness(0) invert(1);
+        }
+        .login-copy {
+            position: absolute; right: clamp(40px, 6vw, 120px); top: 50%;
+            transform: translateY(-50%);
+            writing-mode: vertical-rl; white-space: nowrap;
+            font-family: 'Shippori Mincho', serif; font-weight: 500; color: #F4EEDF;
+            font-size: min(5.2vw, 10.4vh); line-height: 1.5; letter-spacing: .1em;
+        }
+        .login-copy span { display: block; }
+        .login-copy span + span { margin-top: 2.2em; }
+        .login-en {
+            position: absolute; right: clamp(40px, 6vw, 120px); bottom: clamp(24px, 3vw, 48px);
+            color: rgba(244,238,223,.72); font-size: clamp(.86rem, .85vw, 1.3rem); letter-spacing: .04em;
         }
         /* 蛍のように、ふわっと点滅しながら漂う無数の光の粒 */
         .login-motes {
-            position: fixed; inset: 0; z-index: 0; overflow: hidden;
-            pointer-events: none;
+            position: absolute; inset: 0; overflow: hidden; pointer-events: none;
         }
         .login-motes .mote {
             position: absolute; border-radius: 50%;
@@ -730,91 +776,80 @@ def _login_css() -> str:
             80%  { opacity: .85; }
             100% { transform: translate(-8px,-44px) scale(.6);  opacity: 0; }
         }
-        .block-container > div { position: relative; z-index: 2; }
-
-        .login-brand { text-align:center; }
-        .login-brand img {
-            height: clamp(112px, 26vw, 150px); width:auto;
-            filter: brightness(0) invert(1) drop-shadow(0 0 18px rgba(201,162,75,.45));
-            opacity: .96;
-        }
         .login-title {
-            font-family: 'Shippori Mincho', serif; font-weight: 700;
-            color: #F4EEDF !important; letter-spacing: .06em;
-            font-size: clamp(1.05rem, 5.6vw, 2rem);
-            margin: .35rem 0 .1rem;
-            text-align: center; text-shadow: 0 2px 24px rgba(0,0,0,.35);
-            white-space: nowrap;
-        }
-        .login-sub {
-            color: rgba(244,238,223,.62); font-size:.82rem; letter-spacing:.08em;
-            margin-bottom: 0;
-        }
-        /* 織り菱の飾り罫（ロゴの紋様と呼応する、意味のある区切り） */
-        .login-orn {
-            display:flex; align-items:center; justify-content:center; gap:12px;
-            width:230px; margin: 26px auto 14px;
-        }
-        .login-orn .l {
-            flex:1; height:1px;
-            background: linear-gradient(90deg, transparent, rgba(201,162,75,.6));
-        }
-        .login-orn .l.r {
-            background: linear-gradient(270deg, transparent, rgba(201,162,75,.6));
-        }
-        .login-orn .d {
-            width:7px; height:7px; flex:0 0 auto;
-            background: linear-gradient(135deg, var(--gold), var(--gold-l));
-            transform: rotate(45deg); border-radius:1px;
-            box-shadow: 0 0 8px rgba(201,162,75,.55);
+            font-family: 'Noto Sans JP', sans-serif; font-weight: 700;
+            color: #F4EEDF !important; font-size: clamp(1.4rem, 1.9vw, 2.9rem);
+            line-height: 1.4; letter-spacing: .03em; white-space: nowrap;
+            margin: 0 0 clamp(28px, 5vh, 52px);
         }
 
-        [data-testid="stTextInput"] label { display:none; }
-        [data-testid="stTextInput"] > div { max-width: 320px; margin: 0 auto; }
-        /* 枠はいちばん外側の1枚だけ（内側は全て透明・枠なしで二重枠を防ぐ） */
+        [data-testid="stForm"] { border: none !important; padding: 0 !important; }
+        [data-testid="stTextInput"] label p {
+            color: rgba(244,238,223,.82) !important; font-size: clamp(.9rem, .85vw, 1.3rem) !important;
+        }
+        /* 入力欄は下線だけ（内側の枠は全て消す） */
         [data-testid="stTextInput"] [data-baseweb="input"] {
-            background: rgba(255,255,255,.07) !important;
-            border: 1px solid rgba(201,162,75,.45) !important;
-            border-radius:0 !important;
-            overflow: hidden;
+            background: transparent !important; border: none !important;
+            border-bottom: 1px solid rgba(244,238,223,.5) !important;
+            border-radius: 0 !important; box-shadow: none !important;
+            transition: border-color .2s ease;
+        }
+        [data-testid="stTextInput"] [data-baseweb="input"]:focus-within {
+            border-bottom-color: #C9A24B !important; box-shadow: 0 1px 0 #C9A24B !important;
         }
         [data-testid="stTextInput"] [data-baseweb="input"] > div,
         [data-testid="stTextInput"] [data-baseweb="base-input"],
         [data-testid="stTextInput"] [data-baseweb="input"] button {
-            background: transparent !important;
-            border: none !important;
-            box-shadow: none !important;
+            background: transparent !important; border: none !important; box-shadow: none !important;
         }
         [data-testid="stTextInput"] input {
-            background: transparent !important;
-            color: #F4EEDF !important; text-align:center;
-            padding: .5rem .8rem !important; font-size: 1.05rem; letter-spacing:.3em;
+            background: transparent !important; color: #F4EEDF !important;
             -webkit-text-fill-color: #F4EEDF !important;
+            padding: .7rem 0 !important; font-size: clamp(1.25rem, 1.2vw, 1.8rem); letter-spacing: .12em; text-align: left;
         }
-        [data-testid="stTextInput"] input::placeholder { color: rgba(244,238,223,.4) !important; letter-spacing:.1em;}
-        [data-testid="stTextInput"] svg { color: rgba(244,238,223,.6) !important; }
+        /* ブラウザが覚えたパスワードを入れたときの白い塗りを消す */
+        [data-testid="stTextInput"] input:-webkit-autofill {
+            -webkit-box-shadow: 0 0 0 1000px #17184B inset !important; caret-color: #F4EEDF;
+        }
+        [data-testid="stTextInput"] svg { color: rgba(244,238,223,.75) !important; }
         /* 入力中の英語ヒント(Press Enter to submit form)を消す */
         [data-testid="InputInstructions"] { display:none !important; }
 
-        [data-testid="stForm"] {
-            border: none !important; padding: 0 !important;
-            max-width: 320px; margin: 0 auto;
-        }
-        [data-testid="stFormSubmitButton"] { margin-top: 6px; }
-        [data-testid="stForm"] .stButton > button,
+        [data-testid="stFormSubmitButton"] { margin-top: 20px; }
         [data-testid="stForm"] button[kind="primaryFormSubmit"] {
-            background: linear-gradient(180deg, #C9A24B, #A9842F) !important;
-            color: #17184B !important; border: none !important;
-            font-weight: 700; letter-spacing: .2em; border-radius:0;
-            padding: .6rem 1rem; box-shadow: 0 6px 20px rgba(201,162,75,.28);
+            background: #C9A24B !important; color: #17184B !important;
+            border: none !important; border-radius: 0; box-shadow: none !important;
+            min-height: clamp(56px, 3.4vw, 84px); transition: background .2s ease;
         }
-        [data-testid="stForm"] button[kind="primaryFormSubmit"]:hover {
-            filter: brightness(1.06);
+        [data-testid="stForm"] button[kind="primaryFormSubmit"] p {
+            color: #17184B !important; font-weight: 700; font-size: clamp(1.05rem, 1vw, 1.5rem); letter-spacing: .1em;
         }
+        [data-testid="stForm"] button[kind="primaryFormSubmit"]:hover { background: #E0BE6C !important; }
+        [data-testid="stForm"] button[kind="primaryFormSubmit"]:focus-visible {
+            outline: 2px solid #F4EEDF !important; outline-offset: 3px;
+        }
+
+        /* ===== スマホ・縦長の画面：上に言葉、下に入力 ===== */
+        @media (max-width: 640px), (max-width: 1024px) and (orientation: portrait) {
+            .login-stage {
+                inset: 0 0 auto 0; height: 56vh; height: 56svh;
+                border-right: none; border-bottom: 1px solid rgba(201,162,75,.28);
+            }
+            .login-weave { left: -38%; bottom: -34%; width: 118%; }
+            .login-logo { left: 24px; top: 24px; height: 76px; }
+            .login-copy { right: 28px; font-size: min(11.5vw, 5.6vh); }
+            .login-en { right: 28px; bottom: 18px; font-size: .8rem; }
+            .block-container, [data-testid="stMainBlockContainer"] {
+                width: 100% !important; justify-content: flex-start;
+                padding: calc(56vh + 28px) 24px 32px !important;
+                padding-top: calc(56svh + 28px) !important;
+            }
+            .login-title { font-size: 1.25rem; margin-bottom: 18px; }
+            [data-testid="stFormSubmitButton"] { margin-top: 8px; }
+        }
+        @media (prefers-reduced-motion: reduce) { .login-motes { display: none; } }
         </style>
-        <div class="login-motes">""" + "".join(motes) + """</div>
-        <div class="login-aura"></div>
-        """
+        """.replace("__WEAVE__", _weave_uri())
     )
 
 
@@ -828,19 +863,17 @@ def require_login() -> None:
     st.markdown(_login_css(), unsafe_allow_html=True)
 
     logo = _logo_b64("阿部農園ロゴ.png")
-    img = f'<img src="data:image/png;base64,{logo}" alt="阿部農園"/>' if logo else ""
+    img = f'<img src="data:image/png;base64,{logo}" alt="阿部農園" class="login-logo"/>' if logo else ""
     st.markdown(
-        f'<div class="login-brand">{img}'
-        f'<div class="login-title">阿部農園基幹システム</div>'
-        f'<div class="login-sub">Rice, and the time it makes</div>'
-        f'<div class="login-orn"><span class="l"></span><span class="d"></span>'
-        f'<span class="l r"></span></div></div>',
+        f'<div class="login-stage"><div class="login-weave"></div>{_login_motes()}{img}'
+        f'<div class="login-copy"><span>一粒の米に、</span><span>三百年。</span></div>'
+        f'<div class="login-en">Rice, and the time it makes.</div></div>'
+        f'<div class="login-title">阿部農園基幹システム</div>',
         unsafe_allow_html=True,
     )
 
     with st.form("login_form"):
-        entered = st.text_input("パスワード", type="password",
-                                placeholder="パスワード")
+        entered = st.text_input("パスワード", type="password")
         if st.form_submit_button("ログイン", type="primary", use_container_width=True):
             if entered == str(pw):
                 st.session_state["authed"] = True
