@@ -55,7 +55,7 @@ DEFAULT_CLIENTS = [{
         "以上、よろしくお願いいたします。\n"),
     "last_doc_no": 260004,
     "folder": "t_鉄板焼きかいか様",   # 発行書類の下に作る保存先フォルダ名
-    "local_xlsx": r"C:\Users\wolhp\OneDrive\デスクトップ\発行書類\t_鉄板焼きかいか様\グラナダ様請求書.xlsx",
+    "local_xlsx": str(config.DOCS_ROOT) + r"\t_鉄板焼きかいか様\グラナダ様請求書.xlsx",
     "active": True,
 }]
 

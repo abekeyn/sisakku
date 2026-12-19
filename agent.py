@@ -424,6 +424,37 @@ def _sync_done(name: str) -> None:
         _sync_seen.pop(name, None)
 
 
+_docs_moved = False        # 発行書類の引っ越し（lib/docs_move.py）を済ませたか
+_docs_missing_noted = False
+
+
+def _docs_ready() -> bool:
+    """発行書類フォルダ（Googleドライブ）が使えるか。使えない間は同期を済んだことにせず、後で試し直す。
+
+    PCの起動直後はドライブがまだつながっていない。そのまま同期すると「保存先なし」で素通りし、
+    次にデータが変わるまで保存されないままになる。つながらない状態が続くときはアプリのホームで知らせる。"""
+    global _docs_moved, _docs_missing_noted
+    from lib import config
+    if not config.DOCS_ROOT.exists():
+        if not _docs_missing_noted:
+            if not db.get_setting_live("docs_missing_since"):
+                db.set_setting("docs_missing_since", datetime.now().isoformat(timespec="seconds"))
+            _docs_missing_noted = True
+            print("発行書類フォルダ（Googleドライブ）がまだ使えません。つながり次第保存します", flush=True)
+        return False
+    if _docs_missing_noted or not _docs_moved:
+        if db.get_setting_live("docs_missing_since"):
+            db.set_setting("docs_missing_since", "")
+        _docs_missing_noted = False
+    if not _docs_moved:
+        from lib import docs_move
+        moved = docs_move.run()
+        if moved:
+            print("発行書類の保存先を新しい場所へ切り替え:", moved, flush=True)
+        _docs_moved = True
+    return True
+
+
 _granada_next_check = 0.0  # 次にグラナダ同期を確認するUNIX時刻（負荷軽減のため間引く）
 
 
@@ -435,7 +466,7 @@ def _check_granada_sync() -> None:
     if _t.time() < _granada_next_check:
         return
     _granada_next_check = _t.time() + 300
-    if not _sync_needed("xlsx"):
+    if not _docs_ready() or not _sync_needed("xlsx"):
         return
     try:
         from lib import billing
@@ -462,7 +493,7 @@ def _check_receipt_sync() -> None:
     if _t.time() < _receipt_next_check:
         return
     _receipt_next_check = _t.time() + 300
-    if not _sync_needed("folder"):
+    if not _docs_ready() or not _sync_needed("folder"):
         return
     failed = False
     try:

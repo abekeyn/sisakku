@@ -633,6 +633,19 @@ def _backup_notice() -> None:
                    "PCがついているのに続く場合は、控えの仕組みの点検が必要です。")
 
 
+def _docs_notice() -> None:
+    """発行書類の保存先（Googleドライブ）に1日以上つながらなければ、ホームで知らせる。"""
+    since = db.get_setting("docs_missing_since")
+    try:
+        days = (datetime.now() - datetime.fromisoformat(since)).days if since else 0
+    except (TypeError, ValueError):
+        return
+    if days >= 1:
+        st.warning("⚠️ 請求書などの保存先（Googleドライブの「発行書類」）にPCからつながっていません。"
+                   "PCでGoogleドライブが動いているか、サインインが切れていないか確認してください。"
+                   "書類はシステムに残っているので、つながれば自動で保存されます。")
+
+
 _NOTICE_SEC = 10        # 完了の知らせを出しておく秒数（失敗・要確認は閉じるまで残す）
 _NOTICE_HEED = ("⚠", "失敗", "エラー", "できません", "できなかった", "ありませんでした", "未完了", "スキップ", "届きません")
 
@@ -2021,7 +2034,7 @@ def _receipt_button(key: str, p: dict) -> None:
         with st.container(border=True):
             st.markdown(f"**発行済みの領収書**　番号 {r['doc_number']}　¥{int(r['amount']):,}　"
                         f"{_PM_LABEL.get(r.get('payment_method'), '')}　（{r.get('created_at', '')[:10]} 発行）")
-            st.caption("PCへ保存済み：" + (r.get("synced_path") or "まだ保存されていません"))
+            st.caption("保存先：" + (r.get("synced_path") or "まだ保存されていません"))
             r_pdf = billing.pdf_of(r)
             st.download_button("↓ 領収書PDFをダウンロード / 印刷", base64.b64decode(r_pdf),
                                file_name=r.get("filename") or "receipt.pdf", mime="application/pdf",
@@ -2752,7 +2765,7 @@ def _render_history_item(key: str, p: dict) -> None:
 
     sd = date.fromisoformat(p["issue_date"])
     n_rec = len(billing.receipts_for(key, p))
-    saved = "PC保存済み" if p.get("synced_path") else ("台帳連携" if p.get("synced_to_xlsx") else "システム保管")
+    saved = "ドライブ保存済み" if p.get("synced_path") else ("台帳連携" if p.get("synced_to_xlsx") else "システム保管")
     kg = float(p.get("total_kg") or 0)
     kg_text = f"　{round(kg, 1):g}kg" if kg > 0 else ""
     month_all = f"　{int(p['target_ym'][5:])}月まとめ" if p.get("monthly") and p.get("target_ym") else ""
@@ -4552,6 +4565,7 @@ _notice_menu()
 ui.page_title(view)          # 画面名はメニューと同じ名前で、全画面そろえて出す
 if view == "ホーム":
     _backup_notice()
+    _docs_notice()
     view_home()
 elif view == "注文":
     view_orders()

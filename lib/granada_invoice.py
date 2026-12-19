@@ -15,15 +15,18 @@ from __future__ import annotations
 
 import calendar
 import csv
+import importlib
 import io
 import re
+import shutil
+import sys
 import unicodedata
 from datetime import date
 from pathlib import Path
 
-INVOICE_XLSX = Path(
-    r"C:/Users/wolhp/OneDrive/デスクトップ/発行書類/t_鉄板焼きかいか様/グラナダ様請求書.xlsx"
-)
+from lib import config
+
+INVOICE_XLSX = config.DOCS_ROOT / "t_鉄板焼きかいか様" / "グラナダ様請求書.xlsx"
 OUT_DIR = INVOICE_XLSX.parent
 UNIT_KG = 5.0            # 1個あたり
 PRICE_PER_UNIT = 4000   # 税込・送料込み（5kgあたり）
@@ -118,6 +121,23 @@ def _peek_sheets(xlsx_path: Path) -> tuple[list[str], int]:
     return names, (max(nums) + 1 if nums else 260001)
 
 
+def _excel(win32):
+    """Excelを起動する。連携用の一時ファイル（%TEMP%\\gen_py）が壊れていたら、作り直してから起動する。
+
+    一時フォルダの掃除で中身だけ消えると「has no attribute 'MinorVersion'」等で必ず失敗し、台帳へ
+    追記できなくなる（2026-11-30・12-19に発生）。消えても作り直されるファイルなので、消して差し支えない。"""
+    try:
+        return win32.gencache.EnsureDispatch("Excel.Application")
+    except AttributeError:
+        name = "00020813-0000-0000-C000-000000000046x"      # Excelの部品を表す固定の番号
+        for d in Path(win32.gencache.GetGeneratePath()).glob(name + "*"):
+            shutil.rmtree(d, ignore_errors=True)
+        for m in [m for m in sys.modules if m.startswith("win32com.gen_py." + name)]:
+            del sys.modules[m]
+        importlib.invalidate_caches()
+        return win32.gencache.EnsureDispatch("Excel.Application")
+
+
 def generate(target_ym: str, qty: float, xlsx_path: Path = INVOICE_XLSX,
              out_dir: Path = OUT_DIR, doc_no: int | None = None,
              item_desc: str | None = None) -> dict:
@@ -154,7 +174,7 @@ def generate(target_ym: str, qty: float, xlsx_path: Path = INVOICE_XLSX,
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # 早期バインディング(EnsureDispatch)。Worksheet.Copy の名前付き引数を正しく束ねる。
-    excel = win32.gencache.EnsureDispatch("Excel.Application")
+    excel = _excel(win32)
     excel.Visible = False
     excel.DisplayAlerts = False
     try:

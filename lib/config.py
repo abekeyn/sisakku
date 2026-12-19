@@ -23,7 +23,10 @@ _SECRETS_FILE = ROOT / ".streamlit" / "secrets.toml"
 # この下に「k_京香様」「z_給与明細」のように、並び替え用の頭文字を付けた
 # フォルダを置く。クラウド（Linux）にはこのパスが無いので、保存処理は
 # 自動的に素通りし、PC常駐エージェントが後から書き出す。
-DOCS_ROOT = Path(r"C:\Users\wolhp\OneDrive\デスクトップ\発行書類")
+# 2026-12-19にOneDriveのデスクトップからGoogleドライブへ移した（PCに書類を残さないため）。
+# PCの起動直後などドライブがつながっていない間は「フォルダが無い」状態になり、つながってから保存される。
+DOCS_ROOT = Path(r"G:\マイドライブ\発行書類")
+OLD_DOCS_ROOT = Path(r"C:\Users\wolhp\OneDrive\デスクトップ\発行書類")
 
 
 def _from_file(key: str):
