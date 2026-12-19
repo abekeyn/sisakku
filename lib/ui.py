@@ -1397,7 +1397,7 @@ def _scroll_diag() -> None:
 
 # 画面を開くと読む小さな設定。1件ずつ読むと、クラウド(米国)とDB(ソウル)の往復が件数ぶんかかる。
 _PREFETCH_KEYS = (
-    "nav_order", "billing_clients", "stock_config", "ledger_flags", "sender", "seeded",
+    "nav_order", "backup_last", "billing_clients", "stock_config", "ledger_flags", "sender", "seeded",
     "b2_fetch_result", "b2_history_result", "b2_history_auto_date", "b2_print_result", "b2_pickup_result", "b2_pickup_options", "last_shipped_count",
     "costing", "quick_quote_prices", "quote_last_doc_no", "quote_show_tax", "quote_mail_tmpl", "quote_folder",
     "paysheet_history", "billing_sent_history", "payroll_employees", "payroll_employer", "payroll_folder",

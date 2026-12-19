@@ -621,6 +621,18 @@ def _auto_sync_history():
     st.toast("発送履歴をヤマトから自動取得します（PC起動時・数分で顧客に反映）", icon="📥")
 
 
+def _backup_notice() -> None:
+    """データの控え（PCが1日1回OneDriveへ保存）が止まっていたら、ホームで知らせる。"""
+    last = db.get_setting("backup_last")
+    try:
+        days = (datetime.now() - datetime.fromisoformat(last)).days if last else 0
+    except (TypeError, ValueError):
+        return
+    if days >= 4:
+        st.warning(f"⚠️ データの控えが{days}日間取れていません。PCの電源が入っているか確認してください。"
+                   "PCがついているのに続く場合は、控えの仕組みの点検が必要です。")
+
+
 def _agent_progress_body():
     """裏で動いている処理（アプリ内のタスク・PCへの依頼）の進み具合と結果を出す（本体）。
 
@@ -4504,6 +4516,7 @@ _auto_sync_history()
 _agent_progress()
 ui.page_title(view)          # 画面名はメニューと同じ名前で、全画面そろえて出す
 if view == "ホーム":
+    _backup_notice()
     view_home()
 elif view == "注文":
     view_orders()
