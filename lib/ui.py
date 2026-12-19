@@ -670,7 +670,7 @@ def _login_css() -> str:
     """ログイン画面専用：濃紺のなめらかなグラデーション＋ロゴ背後の静かな光に、
     蛍のようにふわっと点滅しながら漂う無数の光の粒を重ねる。"""
     motes = []
-    # (left%, top%, サイズpx, 漂う周期s, 開始ずらしs)。小さめ・多めで蛍らしく散らす（周期とずらしは下で0.6倍＝約1.6倍の速さにする）
+    # (left%, top%, サイズpx, 漂う周期s, 開始ずらしs)。小さめ・多めで蛍らしく散らす（下で大きさは1.5倍、周期とずらしは0.6倍にする）
     spots = [
         (6, 16, 5, 16, 0), (13, 64, 4, 20, 4), (19, 36, 6, 18, 2),
         (26, 84, 5, 22, 7), (33, 12, 4, 17, 1), (39, 52, 6, 21, 5),
@@ -684,7 +684,7 @@ def _login_css() -> str:
     for left, top, size, dur, delay in spots:
         motes.append(
             f'<span class="mote" style="left:{left}%;top:{top}%;'
-            f'width:{size}px;height:{size}px;'
+            f'width:{size * 1.5:g}px;height:{size * 1.5:g}px;'
             f'animation-duration:{dur * .6:.1f}s;animation-delay:-{delay * .6:.1f}s"></span>'
         )
     return (
