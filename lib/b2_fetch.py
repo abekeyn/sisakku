@@ -26,7 +26,10 @@ from . import config, db, shipping
 ROOT = Path(__file__).resolve().parent.parent
 DEBUG_DIR = ROOT / "b2_debug"
 
-YBM_URL = "https://bmypage.kuronekoyamato.co.jp/"
+YBM_URL = (
+    "https://bmypage.kuronekoyamato.co.jp/bmypage/servlet/"
+    "jp.co.kuronekoyamato.wur.hmp.servlet.user.HMPLGI0010JspServlet"
+)
 
 
 def _yamato_creds() -> tuple[str, str]:
@@ -235,12 +238,18 @@ def _emit(progress, pct: int, step: str) -> None:
 
 
 def _launch_chromium(pl, headful: bool):
-    """Chromiumを起動。ブラウザ実体が消えていたら自動で入れ直して再試行する
-    （Windowsのディスク掃除でキャッシュが消えても自己修復する）。"""
+    """Chromiumを起動。ブラウザ実体が消えていたら自動で入れ直して再試行する。
+
+    ヤマトはヘッドレスブラウザを Access Denied にするため、通常表示モードで起動する。
+    常駐処理では画面を最小化し、headful=True の調査時だけ通常の大きさで表示する。
+    """
     import subprocess
     import sys as _sys
+    launch_options = {"headless": False}
+    if not headful:
+        launch_options["args"] = ["--start-minimized"]
     try:
-        return pl.chromium.launch(headless=not headful)
+        return pl.chromium.launch(**launch_options)
     except Exception as e:  # noqa: BLE001
         if "Executable doesn't exist" not in str(e) and "playwright install" not in str(e):
             raise
@@ -249,7 +258,7 @@ def _launch_chromium(pl, headful: bool):
             timeout=600, check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        return pl.chromium.launch(headless=not headful)
+        return pl.chromium.launch(**launch_options)
 
 
 def _shot(page, name: str) -> str:
