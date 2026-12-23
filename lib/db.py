@@ -122,6 +122,66 @@ export_jobs = Table(
 )
 
 
+# 名刺（lib/meishi.py）。人と名刺を分け、異動や転職で名刺が替わっても人は1件のまま、古い名刺を履歴に残す。
+# 画像はここに入れず、非公開の置き場（lib/meishi_store.py）に置いて、場所だけを記録する。
+contacts = Table(
+    "contacts", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("name", String(255), default=""),
+    Column("kana", String(255), default=""),
+    Column("company", String(255), default=""),
+    Column("department", String(255), default=""),
+    Column("title", String(255), default=""),
+    Column("tel", String(64), default=""),
+    Column("mobile", String(64), default=""),
+    Column("email", String(255), default=""),
+    Column("zip", String(32), default=""),
+    Column("address", String(512), default=""),
+    Column("url", String(512), default=""),
+    Column("tags", Text, default="[]"),               # タグの一覧（JSON）
+    Column("note", Text, default=""),
+    Column("next_contact", String(32), default=""),   # 次回連絡日（次の版で使う）
+    Column("customer_id", Integer),                   # 顧客との結びつき。空でもよい
+    Column("created_at", String(64)),
+    Column("updated_at", String(64), default=""),
+    Column("deleted_at", String(64), default=""),     # ゴミ箱に入れた日時。30日で完全に消す
+)
+
+contact_cards = Table(
+    "contact_cards", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("contact_id", Integer),                    # 確認が済むまでは空
+    Column("exchanged_on", String(32), default=""),   # 交換日 YYYY-MM-DD
+    Column("place", String(255), default=""),
+    Column("tags", Text, default="[]"),
+    Column("note", Text, default=""),
+    Column("front_path", String(255), default=""),
+    Column("back_path", String(255), default=""),
+    Column("src_hash", String(64), default=""),       # 元の写真の指紋（同じ写真を二重に取り込まない）
+    Column("raw_text", Text, default=""),             # 読み取った全文
+    Column("read_json", Text, default=""),            # 人が直す前の値と、迷った項目
+    Column("read_error", Text, default=""),
+    Column("status", String(16), default="draft"),    # draft / confirmed
+    Column("is_current", Integer, default=0),         # 1=いまの名刺 / 0=過去の名刺
+    Column("fixed", Text, default=""),                # 人が直した項目（JSON）。読み取りの成績を出すため
+    Column("review_sec", Integer),                    # 確認にかかった秒数
+    Column("created_at", String(64)),
+    Column("confirmed_at", String(64), default=""),
+)
+
+# やり取りの履歴（次の版で使う。表だけ先に用意）
+contact_logs = Table(
+    "contact_logs", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("contact_id", Integer, nullable=False),
+    Column("log_date", String(32), default=""),
+    Column("kind", String(32), default=""),
+    Column("body", Text, default=""),
+    Column("created_at", String(64)),
+)
+_PRIVATE_TABLES = (contacts, contact_cards, contact_logs)
+
+
 def _normalize_url(url: str) -> str:
     """Supabase等の postgres:// / postgresql:// を psycopg3用に正規化。"""
     if url.startswith("postgres://"):
@@ -228,7 +288,13 @@ def init_db() -> None:
     if _schema_ready():
         return              # そろっていれば、下の確認（約40往復）は要らない
     engine = get_engine()
-    metadata.create_all(engine)
+    with engine.begin() as c:
+        metadata.create_all(c)
+        if engine.dialect.name == "postgresql":
+            # Supabaseは、作ったままの表を外部のAPIから読める状態にする。名刺の表は行の保護を入れて閉じる
+            # （このアプリは表の持ち主として直接つなぐので、読み書きできる）。表の作成と同時に行い、片方だけにはしない
+            for t in _PRIVATE_TABLES:
+                c.execute(text(f"ALTER TABLE {t.name} ENABLE ROW LEVEL SECURITY"))
     # マイグレーション：既存テーブルに不足カラムがあれば追加
     from sqlalchemy import inspect as _inspect
     cols = [c["name"] for c in _inspect(engine).get_columns("orders")]
@@ -673,7 +739,8 @@ def update_customer(cid: int, data: dict) -> None:
 def delete_customer(cid: int) -> None:
     with get_engine().begin() as c:
         c.execute(delete(customers).where(customers.c.id == cid))
-    clear_cache("customers", "orders")
+        c.execute(update(contacts).where(contacts.c.customer_id == cid).values(customer_id=None))
+    clear_cache("customers", "orders", "contacts")
 
 
 # ---------------------------------------------------------------------------
@@ -951,4 +1018,5 @@ def reset_all() -> None:
     with get_engine().begin() as c:
         for t in (orders, customers, products, settings, export_jobs):
             c.execute(delete(t))
+        c.execute(update(contacts).values(customer_id=None))      # 名刺は残し、消えた顧客との結びつきだけ外す
     clear_cache()

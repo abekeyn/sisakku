@@ -749,6 +749,7 @@ def _login_css(rise: str) -> str:
     return (
         """
         <style>
+        :root { --kome-ver: "2026-12-24-meishi"; }   /* 公開版がどの版かを、ログイン前に確かめるための印 */
         .stApp { background: #101138 !important; }
         header[data-testid="stHeader"] { background: transparent !important; }
 
@@ -1053,7 +1054,7 @@ def kpi(label: str, value: str, sub: str = "", yen: bool = False) -> str:
             f'<div class="kpi-val">{head}{value}</div>{sub_html}</div>')
 
 
-VIEWS = ["注文", "顧客", "在庫", "分析", "収支", "見積", "請求", "給与", "帳簿",
+VIEWS = ["注文", "顧客", "名刺", "在庫", "分析", "収支", "見積", "請求", "給与", "帳簿",
          "設定"]
 
 

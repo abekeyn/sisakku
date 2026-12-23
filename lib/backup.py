@@ -24,7 +24,7 @@ from pathlib import Path
 from sqlalchemy import MetaData, create_engine, func, select, text
 from sqlalchemy.pool import NullPool
 
-from . import config, db, drive_backup
+from . import config, db, drive_backup, meishi_backup
 
 BACKUP_DIR = config.ROOT / "data" / "backups"
 KEEP = 30
@@ -137,6 +137,7 @@ def main() -> int:
     try:
         _log(run(force="--force" in sys.argv))
         _log(drive_backup.run(files()))       # ドライブに写せなければ「控え済み」にせず、再試行とホームの知らせに任せる
+        _log(meishi_backup.run())             # 名刺の画像（データベースの外にある）
         db.set_setting("backup_last", datetime.now().isoformat(timespec="seconds"))
         return 0
     except Exception as e:  # noqa: BLE001  失敗は記録に残し、タスクの再試行に任せる（接続先は記録しない）

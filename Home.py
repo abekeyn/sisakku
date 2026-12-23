@@ -29,7 +29,7 @@ def now_iso() -> str:
     return datetime.now(JST).isoformat()
 
 from lib import (analytics, base_api, billing, bg, bootstrap, costing, db, sales,
-                 exporter, invoice_pdf, komeful, ledger, logic, payslip, paysheet, postal, print_tray,
+                 exporter, invoice_pdf, komeful, ledger, logic, meishi_ui, payslip, paysheet, postal, print_tray,
                  quick_quote, quote, receipt, seed, shipping, shopify_api, square_pay,
                  stock as stock_mod, stock_ui, ui, yamato)
 
@@ -4585,6 +4585,8 @@ if view == "注文":
     view_orders()
 elif view == "顧客":
     view_customers()
+elif view == "名刺":
+    meishi_ui.render()
 elif view == "在庫":
     stock_ui.render()
 elif view == "分析":
