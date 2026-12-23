@@ -619,8 +619,27 @@ def issue_and_print(csv_bytes: bytes, pattern: str | None = None,
                         "message": f"[探索] 印刷内容の確認まで到達（{rows}件・発行はしていません）"}
 
             _emit(progress, 80, "送り状を発行しています")
-            # ③ → ④ 発行（印刷）。PDFダウンロードを待つ
+            # ③ → ④ 発行（印刷）。PDFダウンロードまたは画面内プレビューの応答を待つ。
+            # Chromeの更新後、PDFがダウンロードされず内蔵ビューアで開く場合がある。
+            # その場合も通信応答からPDF本体を受け取れば、従来どおり自動印刷できる。
             holder = {}
+
+            def _remember_pdf(response) -> None:
+                try:
+                    headers = response.headers
+                    ctype = (headers.get("content-type") or "").lower()
+                    dispo = (headers.get("content-disposition") or "").lower()
+                    url = (response.url or "").lower()
+                    if ("application/pdf" not in ctype and ".pdf" not in url
+                            and "b2_okurijyo" not in url and "b2_okurijyo" not in dispo):
+                        return
+                    body = response.body()
+                    if body.startswith(b"%PDF"):
+                        holder["pdf"] = body
+                except Exception:  # noqa: BLE001  PDF以外の応答や遷移中の切断は無視
+                    pass
+
+            ctx.on("response", _remember_pdf)
             for pg in ctx.pages:
                 pg.on("download", lambda d: holder.__setitem__("d", d))
             ctx.on("page", lambda pg: pg.on("download", lambda d: holder.__setitem__("d", d)))
@@ -637,8 +656,8 @@ def issue_and_print(csv_bytes: bytes, pattern: str | None = None,
                 issue_btn.click(timeout=8000)
             except Exception:  # noqa: BLE001
                 issue_btn.click(force=True)
-            # 確認ダイアログ（OK/はい）が出るか、PDFのダウンロードが始まるまで（最大4秒）
-            _wait_for(b2, lambda: bool(holder.get("d")) or b2.locator(
+            # 確認ダイアログ（OK/はい）が出るか、PDFの取得が始まるまで（最大4秒）
+            _wait_for(b2, lambda: bool(holder.get("d") or holder.get("pdf")) or b2.locator(
                 'button:has-text("OK"), button:has-text("はい")').count() > 0, 4000)
             okb = _first_visible(b2, ['button:has-text("OK")', 'button:has-text("はい")',
                                       'button:has-text("発行")'], 1500)
@@ -649,8 +668,8 @@ def issue_and_print(csv_bytes: bytes, pattern: str | None = None,
                     pass
 
             _emit(progress, 92, "PDFを取得しています")
-            for _ in range(40):
-                if holder.get("d"):
+            for _ in range(80):
+                if holder.get("d") or holder.get("pdf"):
                     break
                 b2.wait_for_timeout(500)
             _shot(b2, "issue_done")
@@ -658,6 +677,9 @@ def issue_and_print(csv_bytes: bytes, pattern: str | None = None,
             if holder.get("d"):
                 return {"issued": True, "pdf": Path(holder["d"].path()).read_bytes(),
                         "rows": issued_rows,
+                        "message": f"発行しPDFを取得しました（{issued_rows}件）{_hold_note()}"}
+            if holder.get("pdf"):
+                return {"issued": True, "pdf": holder["pdf"], "rows": issued_rows,
                         "message": f"発行しPDFを取得しました（{issued_rows}件）{_hold_note()}"}
             return {"issued": True, "pdf": None, "rows": issued_rows,
                     "message": (f"発行しました（{issued_rows}件）。"
