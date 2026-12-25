@@ -274,6 +274,7 @@ def inject_css() -> None:
             letter-spacing:.08em;
         }}
         [data-testid="stButtonGroup"] button[kind="segmented_controlActive"],
+        [data-testid="stButtonGroup"] button[kind="pillsActive"],
         [data-testid="stButtonGroup"] button[aria-checked="true"],
         [data-testid="stButtonGroup"] button[aria-pressed="true"] {{
             background: linear-gradient(180deg, var(--gold), var(--gold-d)) !important;
@@ -749,7 +750,7 @@ def _login_css(rise: str) -> str:
     return (
         """
         <style>
-        :root { --kome-ver: "2026-12-24-meishi"; }   /* 公開版がどの版かを、ログイン前に確かめるための印 */
+        :root { --kome-ver: "2026-12-25-payslip"; }   /* 公開版がどの版かを、ログイン前に確かめるための印 */
         .stApp { background: #101138 !important; }
         header[data-testid="stHeader"] { background: transparent !important; }
 
@@ -1482,7 +1483,7 @@ _PREFETCH_KEYS = (
     "nav_order", "backup_last", "docs_missing_since", "billing_clients", "stock_config", "ledger_flags", "sender", "seeded",
     "b2_fetch_result", "b2_history_result", "b2_history_auto_date", "b2_print_result", "b2_pickup_result", "b2_pickup_options", "last_shipped_count",
     "costing", "quick_quote_prices", "quote_last_doc_no", "quote_show_tax", "quote_mail_tmpl", "quote_folder",
-    "paysheet_history", "billing_sent_history", "payroll_employees", "payroll_employer", "payroll_folder",
+    "paysheet_history", "billing_sent_history", "payroll_employees", "payroll_employer", "payroll_folder", "payroll_printed",
     "base_config", "shopify_config", "mail_config", "print_email", "dispatch_message", "yamato_config",
 )
 

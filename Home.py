@@ -3388,6 +3388,47 @@ def _payroll_issue() -> None:
         st.download_button("↓ 給与明細PDFをダウンロード", data["pdf"],
                            file_name=data["filename"], mime="application/pdf",
                            key="pay_dl", use_container_width=True)
+        if st.button("🖨 この明細を印刷", key="pay_print", use_container_width=True,
+                     help="何か月分かをまとめて印刷するときは「発行履歴・印刷」から"):
+            _print_payslips([f"{emp_id}:{ym}"])
+
+
+def _print_payslips(keys: list[str]) -> None:
+    """給与明細を、A4横1枚に左右2件ずつ並べてPCのプリンタへ送る。"""
+    import base64
+    pdf, count = payslip.build_print(keys)
+    if pdf is None:
+        st.warning("印刷できる明細がありません。")
+        return
+    payslip.mark_printed(keys)
+    _queue_agent_job("print_pdf", {"b64": base64.b64encode(pdf).decode()},
+                     f"給与明細の印刷（{count}件・A4 {print_tray.sheets(count)}枚）")
+
+
+def _payroll_print_box(slips: dict) -> None:
+    """発行済みの明細を選んで、まとめて印刷する。まだ印刷していない分を最初から選んでおく。"""
+    keys = [k for k, _ in sorted(slips.items(), reverse=True,
+                                 key=lambda kv: (kv[1]["pay_date"], kv[1]["employee_name"]))]
+    printed = {k for k in keys if payslip.is_printed(k, slips[k])}
+    many = len({s["employee_id"] for s in slips.values()}) > 1
+
+    def _label(k: str) -> str:
+        s = slips[k]
+        return (f"{s['ym'][:4]}年{int(s['ym'][5:7])}月分" + (f" {s['employee_name']}" if many else "")
+                + ("（印刷指示済み）" if k in printed else ""))
+
+    # 印刷・発行・削除で中身が変わったら、選択を「未印刷だけ」に戻す（keyを変える）
+    pk = "payprint_" + "|".join(f"{k}{slips[k]['created_at']}{k in printed}" for k in keys)
+    with st.container(border=True):
+        st.markdown("**🖨 まとめて印刷**")
+        st.caption("A4横1枚に、A5の明細を左右2件ずつ並べます。印刷する分を選んでください。")
+        sel = st.pills("印刷する明細", keys, selection_mode="multi", format_func=_label, key=pk,
+                       default=[k for k in keys if k not in printed], label_visibility="collapsed")
+        n = len(sel)
+        if st.button(f"🖨 {n}件をまとめて印刷（A4 {print_tray.sheets(n)}枚）" if n
+                     else "🖨 まとめて印刷", key="payprint_go", type="primary",
+                     use_container_width=True, disabled=not n):
+            _print_payslips(sel)
 
 
 def _payroll_history() -> None:
@@ -3397,6 +3438,7 @@ def _payroll_history() -> None:
     if not slips:
         st.caption("まだ発行した明細はありません。")
         return
+    _payroll_print_box(slips)
     emps = {e["id"]: e["name"] for e in payslip.get_employees()}
     year = today().year
     for eid, name in emps.items():
@@ -3409,12 +3451,15 @@ def _payroll_history() -> None:
         mark = "📁" if s.get("synced_to_folder") else "☁"
         with st.expander(f"{mark} {s['pay_date']}　{s['employee_name']}　"
                          f"差引 ¥{s['net']:,}（支給 ¥{s['gross']:,}／控除 ¥{s['deduction']:,}）"):
-            c1, c2 = st.columns(2)
+            c1, c2, c3 = st.columns(3)
             with c1:
+                if st.button("🖨 印刷", key=f"payprt_{key}", use_container_width=True):
+                    _print_payslips([key])
+            with c2:
                 st.download_button("↓ PDF", base64.b64decode(s["pdf_b64"]),
                                    file_name=s["filename"], mime="application/pdf",
                                    key=f"payhdl_{key}", use_container_width=True)
-            with c2:
+            with c3:
                 if st.button("🗑 削除", key=f"paydel_{key}", use_container_width=True):
                     payslip.delete_slip(key)
                     st.rerun()
@@ -3463,7 +3508,7 @@ def _payroll_master() -> None:
 
 def view_payroll() -> None:
     tab_issue, tab_hist, tab_master = st.tabs(
-        ["給与明細の発行", "発行履歴", "従業員・支払者"])
+        ["給与明細の発行", "発行履歴・印刷", "従業員・支払者"])
     with tab_issue:
         _payroll_issue()
     with tab_hist:

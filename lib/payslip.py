@@ -28,6 +28,7 @@ EMPLOYEES_KEY = "payroll_employees"   # 従業員マスタ
 SLIPS_KEY = "payroll_slips"           # 発行済み明細 {f"{emp_id}:{ym}": slip}
 FOLDER_KEY = "payroll_folder"         # ローカル保存先（発行書類/給与明細/）
 EMPLOYER_KEY = "payroll_employer"     # 支払者（事業主）情報
+PRINTED_KEY = "payroll_printed"       # 印刷へ送った明細 {f"{emp_id}:{ym}": そのときの発行日時}
 
 DEFAULT_FOLDER = str(config.DOCS_ROOT / "z_給与明細")
 # 事業主（給与の支払者）は阿部　喜之。請求書の担当者（阿部　喜臣）とは別人なので、
@@ -111,6 +112,30 @@ def delete_slip(key: str) -> None:
     slips = get_slips()
     if slips.pop(key, None) is not None:
         db.set_setting(SLIPS_KEY, slips)
+
+
+def is_printed(key: str, slip: dict) -> bool:
+    """いまの内容で印刷へ送ったことがあるか（発行し直したら、未印刷に戻る）。"""
+    return (db.get_setting(PRINTED_KEY) or {}).get(key) == slip["created_at"]
+
+
+def build_print(keys: list[str]) -> tuple[bytes | None, int]:
+    """選んだ明細を支給日の古い順に、A4横1枚へ左右2件ずつ並べたPDFにする。(PDF, 件数)"""
+    from . import print_tray
+
+    slips = db.get_setting_live(SLIPS_KEY) or {}
+    chosen = sorted((slips[k] for k in keys if k in slips),
+                    key=lambda s: (s["pay_date"], s["employee_name"]))
+    if not chosen:
+        return None, 0
+    return print_tray.compose([base64.b64decode(s["pdf_b64"]) for s in chosen]), len(chosen)
+
+
+def mark_printed(keys: list[str]) -> None:
+    slips = get_slips()
+    done = {k: v for k, v in (db.get_setting_live(PRINTED_KEY) or {}).items() if k in slips}
+    done.update({k: slips[k]["created_at"] for k in keys if k in slips})
+    db.set_setting(PRINTED_KEY, done)
 
 
 def latest_slip(emp_id: str) -> dict | None:
