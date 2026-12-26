@@ -17,6 +17,7 @@ PCの常駐エージェントから実行する。流れ：
 """
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -64,57 +65,38 @@ _GENERIC_BANNERS = (
 )
 
 
-def _find_error_edit_index(page) -> int:
-    """取込み結果一覧で「修正必要」（Noセルが赤背景）の行を探し、
-    その行の「編集」ボタンが全体で何番目かを返す（見つからなければ0）。
-
-    複数件取り込んだとき、エラー行が2件目以降だと常に先頭行の編集ボタンを
-    開いてしまい、無関係な行を見て原因を特定できない不具合があったため
-    （行ごとに赤背景のNoセルで修正必要行を判別するようにした）。
-    """
+def _find_b2_error_nos(page) -> list[str]:
+    """取込み結果の赤いNo欄から保留行の番号を読む。"""
     js = """() => {
-        const editEls = [...document.querySelectorAll(
-            'a, button, input[type="button"], input[type="image"]')]
-            .filter(el => {
-                const t = (el.tagName === 'INPUT') ? (el.value || el.alt || '')
-                                                    : (el.innerText || el.textContent || '');
-                return (t || '').includes('編集');
-            });
-        for (let i = 0; i < editEls.length; i++) {
-            const tr = editEls[i].closest('tr');
-            if (!tr) continue;
-            const cell = tr.querySelector('td, th');
-            if (!cell) continue;
-            const bg = getComputedStyle(cell).backgroundColor;
-            const m = bg.match(/rgb\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
-            if (m && +m[1] >= 150 && +m[2] <= 90 && +m[3] <= 90) return i;
+        const red = el => {
+            const rgb = getComputedStyle(el).backgroundColor.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+            return rgb && +rgb[1] >= 150 && +rgb[2] <= 90 && +rgb[3] <= 90;
+        };
+        const numbers = new Set();
+        for (const cell of document.querySelectorAll('td, [role="gridcell"]')) {
+            if (!cell.getClientRects().length || getComputedStyle(cell).visibility === 'hidden') continue;
+            const no = cell.innerText.trim();
+            if (/^[0-9]+$/.test(no) && (red(cell) || [...cell.children].some(red))) numbers.add(no);
         }
-        return -1;
+        return [...numbers];
     }"""
     try:
-        idx = page.evaluate(js)
+        return page.evaluate(js)
     except Exception:  # noqa: BLE001
-        idx = -1
-    return idx if isinstance(idx, int) and idx >= 0 else 0
+        return []
 
 
-def _close_edit_dialog(page) -> None:
-    """取込み結果の「編集」ダイアログが開いたままだと、画面全体を覆って「印刷内容の確認へ」が
-    押せなくなる（2026-11-12：19件を発行したことになったのに実際は何も発行されなかった）。
-    理由を読み終えたら必ず閉じる。"""
-    for _ in range(3):
-        btn = _first_visible(page, ['a:has-text("閉じる")', 'button:has-text("閉じる")',
-                                    'text="閉じる"'], 1200)
-        if btn is None:
-            return
+def _edit_close_button(page):
+    """編集画面の「閉じる」を探す。背景の「詳細検索オプションを閉じる」は対象外。"""
+    label = re.compile(r"^\s*(?:←\s*)?閉じる\s*$")
+    for frame in reversed(page.frames):
         try:
-            btn.click(timeout=3000)
-        except Exception:  # noqa: BLE001
-            try:
-                btn.click(force=True)
-            except Exception:  # noqa: BLE001
-                return
-        page.wait_for_timeout(600)
+            close = frame.get_by_text(label).filter(visible=True).first
+            if close.count():
+                return close
+        except Exception:  # noqa: BLE001  フレームが閉じている途中
+            continue
+    return None
 
 
 def _continue_air_notice(page) -> None:
@@ -150,15 +132,33 @@ def _continue_air_notice(page) -> None:
 
 
 def _read_b2_fix_reason(page) -> str:
-    """修正理由を読み、開いた編集ダイアログは必ず閉じる。"""
+    """全件保留の場合だけ編集画面を開き、終了前に修正理由を読む。"""
+    target = page
     try:
-        return _read_b2_fix_reason_raw(page)
-    finally:
-        _close_edit_dialog(page)
+        edit = page.locator(
+            'a:has-text("編集"), button:has-text("編集"), '
+            'input[type="button"][value*="編集"], input[type="image"][alt*="編集"]'
+        ).filter(visible=True).first
+        # 大半は同じURLのダイアログ。新規タブの待ち時間切れで「編集」を再クリックしない。
+        tabs = list(page.context.pages)
+        edit.click(timeout=5000)
+
+        def editor_opened():
+            nonlocal target
+            target = next((tab for tab in page.context.pages if tab not in tabs), page)
+            return target is not page or _edit_close_button(page) is not None
+
+        _wait_for(page, editor_opened, 5000)
+        target.wait_for_load_state("domcontentloaded", timeout=5000)
+        target.wait_for_timeout(500)
+        _shot(target, "fix_edit")
+        return _read_b2_fix_reason_raw(target)
+    except Exception:  # noqa: BLE001  理由を読めなくても全件保留の結果は伝える
+        return ""
 
 
-def _read_b2_fix_reason_raw(page) -> str:
-    """『編集』を押して編集画面に入り、エラーの具体的な理由を読む。
+def _read_b2_fix_reason_raw(target) -> str:
+    """開いた編集画面からエラーの具体的な理由を読む。
 
     優先順位：①「○○が入力されていません」等のフィールド個別メッセージ（全文検索）
              ②赤文字の短いテキスト（フォールバック）
@@ -177,25 +177,6 @@ def _read_b2_fix_reason_raw(page) -> str:
         return out.join('\\n');
     }"""
     try:
-        edit_idx = _find_error_edit_index(page)
-        ebtn = page.locator(
-            'a:has-text("編集"), button:has-text("編集"), '
-            'input[type="button"][value*="編集"], input[type="image"][alt*="編集"]'
-        ).nth(edit_idx)
-        target = page
-        try:
-            with page.context.expect_page(timeout=6000) as pinfo:
-                ebtn.click(timeout=5000)
-            target = pinfo.value
-        except Exception:  # noqa: BLE001  同一タブ遷移 or クリック失敗
-            try:
-                ebtn.click(force=True)
-            except Exception:  # noqa: BLE001
-                ebtn.evaluate("el => el.click()")
-        target.wait_for_load_state("domcontentloaded")
-        target.wait_for_timeout(3000)
-        _shot(target, "fix_edit")
-
         specific = []
         for fr in target.frames:
             try:
@@ -552,10 +533,15 @@ def issue_and_print(csv_bytes: bytes, pattern: str | None = None,
             good_m = _re.search(r"発行可能件数\s*([0-9]+)", body)
             good_count = int(good_m.group(1)) if good_m else max(rows - fix_count, 0)
 
-            fix_detail = ""
+            error_nos = []
             if fix_count > 0:
-                fix_detail = _read_b2_fix_reason(b2)
+                error_nos = _find_b2_error_nos(b2)
+                if len(error_nos) > fix_count:
+                    error_nos = []
+                # 発行できる行が残っているときは、取込み結果だけを使う。
+                # 理由を読むための編集画面が開いたままだと、正常な行まで発行できなくなる。
                 if good_count <= 0:
+                    fix_detail = _read_b2_fix_reason(b2)
                     raise B2Error(
                         "B2取込みで修正が必要な行があります"
                         + (f"：{fix_detail}" if fix_detail else "（住所・運賃管理番号・品名等）")
@@ -564,8 +550,9 @@ def issue_and_print(csv_bytes: bytes, pattern: str | None = None,
             def _hold_note() -> str:
                 if not fix_count:
                     return ""
-                return (f"／{fix_count}件は修正が必要なため保留"
-                        + (f"：{fix_detail}" if fix_detail else "") + f"（{_shot(b2, 'need_fix')}）")
+                row_note = f"（取込み結果のNo. {', '.join(error_nos)}）" if error_nos else ""
+                return (f"／⚠ {fix_count}件は修正が必要なため保留"
+                        + row_note + "。保留分だけ修正してから印刷してください。")
 
             if dry_run:
                 if fix_count:
@@ -597,14 +584,12 @@ def issue_and_print(csv_bytes: bytes, pattern: str | None = None,
                     pass
 
             # ② → ③「印刷内容の確認へ」
-            conf = b2.get_by_text(_re.compile("印刷内容の確認")).last
-            if conf.count() == 0:
-                raise B2Error("「印刷内容の確認へ」が見つかりません: " + _shot(b2, "to_confirm"))
-            _before = _body(b2)
+            conf = b2.get_by_text("印刷内容の確認へ", exact=True).filter(visible=True)
             try:
                 conf.click(timeout=8000)
-            except Exception:  # noqa: BLE001
-                conf.click(force=True)
+            except Exception as e:  # noqa: BLE001
+                raise B2Error("印刷内容の確認へ進めませんでした。送り状は発行していません。"
+                              + _hold_note() + " " + _shot(b2, "to_confirm")) from e
             _continue_air_notice(b2)
             _wait_for(b2, lambda: "印刷内容の変更" in _body(b2), 6000)
             b2.wait_for_timeout(500)
@@ -612,11 +597,13 @@ def issue_and_print(csv_bytes: bytes, pattern: str | None = None,
             if "印刷内容の変更" not in _body(b2):
                 # 確認画面（手順③）に進めていない。このまま進めると「発行した」と誤って報告してしまう。
                 raise B2Error("印刷内容の確認の画面に進めませんでした（画面が覆われている等）。"
-                              "B2クラウドは発行していません: " + _shot(b2, "stuck_before_confirm"))
+                              "B2クラウドは発行していません。" + _hold_note()
+                              + " " + _shot(b2, "stuck_before_confirm"))
 
             if explore:
                 return {"issued": False, "pdf": None, "rows": rows,
-                        "message": f"[探索] 印刷内容の確認まで到達（{rows}件・発行はしていません）"}
+                        "message": f"[探索] 印刷内容の確認まで到達（{good_count}件・発行はしていません）"
+                                   + _hold_note()}
 
             _emit(progress, 80, "送り状を発行しています")
             # ③ → ④ 発行（印刷）。PDFダウンロードまたは画面内プレビューの応答を待つ。
