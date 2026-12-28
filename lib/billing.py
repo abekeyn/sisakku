@@ -194,6 +194,103 @@ def _summarize_shipments(raw: list[dict], client: dict, unit_kg: float = UNIT_KG
             "amount": int(round(qty * price)), "source": source, "warning": ""}
 
 
+# ===== 請求先ごとの単価 ===============================================================
+# 正は請求先マスタ（price_per_5kg＝unit_kg あたりの税込単価、price_excl＝税抜で決めている場合の税抜単価）。
+# 納品ごとの請求書を確定するたびに、その単価をマスタへ写す（_learn_price）ので、古いまま残らない。
+def line_total(kg: float, unit_kg: float, price: float, price_excl: float | None = None) -> int:
+    """1品目の請求額（税込）。税抜単価があれば、税抜金額に消費税を掛けて出す。"""
+    if price_excl:
+        return int(round(round(price_excl * kg / unit_kg) * (100 + round(TAX_RATE * 100)) / 100))
+    return int(round(kg / unit_kg * price))
+
+
+def _base_name(name: str) -> str:
+    """品名から末尾の重さ（「 5㎏」）を外す。"""
+    return re.sub(r"[\s　]*[\d.]+[\s　]*(?:㎏|kg|KG|Kg|キロ)[\s　]*$", "", name or "").rstrip()
+
+
+def _is_delivery(p: dict) -> bool:
+    """納品ごとの請求書か（月の一括・月末の自動作成ではないもの）。"""
+    return p.get("source") == "manual" and not p.get("monthly")
+
+
+def _invoice_lines(p: dict, client: dict) -> list[dict]:
+    """請求書1通を、品目・単価ごとの行にする。数量はkg、単価は「kg」あたり（30なら30kgあたり）。
+    named＝請求書に品名を書いて作った行（複数品目の請求書）。"""
+    from . import invoice_pdf
+
+    items = invoice_pdf.clean_items(p.get("items"))
+    if not items:
+        ukg, kg = float(p.get("unit_kg") or UNIT_KG), float(p.get("total_kg") or 0)
+        line = {"name": _base_name(client.get("item_desc", "")), "qty": kg, "unit": "kg",
+                "kg": ukg, "price": float(p.get("unit_price") or 0), "rate": 8, "named": False}
+        if ukg < 1:      # 0.45kgなどの小袋は個数のまま（kg単位の明細は、1kg以上あたりの単価しか表せない）
+            line.update(name=item_with_unit(client.get("item_desc", ""), ukg), qty=round(kg / ukg, 6), unit="個")
+        if p.get("unit_price_excl"):
+            line["price_excl"] = float(p["unit_price_excl"])
+        return [line]
+    out = []
+    for it in items:
+        line = {**it, "named": True}
+        if it["unit"] not in invoice_pdf._KG_UNITS and it["kg"] >= 1:      # 「5kg袋が4個」→ 20kg・5kgあたりの単価
+            line.update(name=_base_name(it["name"]), qty=it["qty"] * it["kg"], unit="kg")
+        out.append(line)
+    return out
+
+
+def _merge_lines(lines: list[dict]) -> list[dict]:
+    """同じ品目・同じ単価の行を1行にまとめる。"""
+    merged: dict[tuple, dict] = {}
+    for ln in lines:
+        k = (ln["name"], ln["unit"], ln["kg"], ln["price"], ln.get("price_excl"), ln["rate"])
+        if k in merged:
+            merged[k]["qty"] = round(merged[k]["qty"] + ln["qty"], 6)
+            merged[k]["named"] = merged[k]["named"] or ln["named"]
+        else:
+            merged[k] = dict(ln)
+    return list(merged.values())
+
+
+def known_prices(client_id: str) -> list[dict]:
+    """その請求先に、これまで請求した品目ごとの直近の単価（新しい順）。請求書の入力欄にそのまま使える形。"""
+    client = get_client(client_id) or {}
+    mine = sorted((p for p in get_pendings().values()
+                   if p.get("client_id") == client_id and p.get("status") == "sent" and _is_delivery(p)),
+                  key=lambda p: (p.get("issue_date", ""), p.get("prepared_at", "")), reverse=True)
+    seen, out = set(), []
+    for p in mine:
+        for ln in _invoice_lines(p, client):
+            k = (_base_name(ln["name"]), ln["kg"])
+            if k in seen or not ln["price"]:
+                continue
+            seen.add(k)
+            out.append({**{x: ln[x] for x in ("name", "unit", "kg", "price", "rate", "price_excl") if x in ln},
+                        "date": p.get("issue_date", "")})
+    return out
+
+
+def _learn_price(p: dict, allp: dict) -> None:
+    """確定した納品ごとの請求書の単価を、請求先マスタへ写す（1品目の請求書だけ。古い日付の直しでは写さない）。"""
+    client = get_client(p.get("client_id"))
+    price, unit = p.get("unit_price") or 0, float(p.get("unit_kg") or 0)
+    if not client or not _is_delivery(p) or p.get("items") or price <= 0 or unit <= 0:
+        return
+    if any(q.get("client_id") == p["client_id"] and q.get("status") == "sent" and _is_delivery(q)
+           and not q.get("items") and q.get("issue_date", "") > p.get("issue_date", "") for q in allp.values()):
+        return
+    price = int(price) if float(price).is_integer() else price
+    new = {"price_per_5kg": price, "unit_kg": unit, "price_excl": p.get("unit_price_excl")}
+    if all(client.get(k) == v for k, v in new.items()):
+        return
+    if unit != float(client.get("unit_kg") or UNIT_KG) and _base_name(client.get("item_desc", "")) != client.get("item_desc", ""):
+        new["item_desc"] = item_with_unit(client["item_desc"], unit)
+    upsert_client({**client, **new, "price_at": datetime.now().isoformat(timespec="seconds")})
+
+
+def price_text(unit_kg: float, price: float) -> str:
+    return f"{unit_kg:g}kg ¥{price:,.0f}"
+
+
 def monthly_invoices(client_id: str, ym: str, allp: dict | None = None) -> list[dict]:
     """その請求先の ym の「月分の請求書」（まとめて作成・月末の自動作成）。未確定・確定済みの両方。
 
@@ -217,6 +314,8 @@ def month_summary(ym: str) -> list[dict]:
 
     数えるのは、出荷確定した（発送済み・手渡し完了）出荷だけ。
     数量は請求先ごとの単位（unit_kg）で割った個数。金額＝個数×単価（税込）。
+    納品ごとの請求書を確定している請求先は、その請求書の数量・単価をそのまま合計する
+    （lines＝品目・単価ごとの行、inv_total＝納品ごとの請求額の合計）。無ければマスタの単価を使う。
     """
     by_cust: dict[int, list[dict]] = {}
     for r in _shipped_rows(ym):
@@ -238,21 +337,34 @@ def month_summary(ym: str) -> list[dict]:
         ex = existing.get(c["id"], [])
         count, total_kg, qty = sm["count"], sm["total_kg"], sm["qty"]
         warning, from_invoices = sm["warning"], False
-        # 出荷（注文）が記録されていない請求先は、納品のたびに手入力した確定済みの請求書が、
-        # 納品の記録になっている。その件数・数量を出荷として数える（表で合計を確認できるように）。
+        # 納品のたびに確定した請求書があれば、それが納品と単価の記録になっている（お客様に渡した金額そのもの）。
         # （月の一括作成で作った請求書そのものは含めない。含めると、作成済みの月の分が二重に見える）
-        sent_inv = [p for p in existing.get(c["id"], [])
-                    if p.get("status") == "sent" and not p.get("monthly")]
-        if count == 0 and sent_inv:
-            count = len(sent_inv)
-            total_kg = sum(float(p.get("total_kg") or 0) for p in sent_inv)
+        sent_inv = [p for p in ex if p.get("status") == "sent" and _is_delivery(p)]
+        lines, excl, inv_total = [], c.get("price_excl"), sum(int(p.get("amount") or 0) for p in sent_inv)
+        ship_kg = total_kg
+        if sent_inv:
+            lines = _merge_lines([ln for p in sent_inv for ln in _invoice_lines(p, c)])
+            inv_kg = sum(float(p.get("total_kg") or 0) for p in sent_inv)
+            if len(lines) == 1:
+                unit_kg, price, excl = lines[0]["kg"] or unit_kg, lines[0]["price"], lines[0].get("price_excl")
+            if ship_kg > inv_kg + 0.01:      # 請求書を出していない納品がある。数量は出荷のまま、単価だけ請求書に合わせる
+                lines = []
+            else:
+                count, total_kg, from_invoices, warning = len(sent_inv), inv_kg, True, ""
             qty = total_kg / unit_kg
-            from_invoices = True
-            warning = ""
+        if len(lines) > 1 or any(ln["named"] for ln in lines):
+            from . import invoice_pdf
+            amount = invoice_pdf.item_calc(lines)["total"]
+        else:
+            lines = []
+            amount = line_total(total_kg, unit_kg, price, excl)
+            if from_invoices and abs(amount - inv_total) > len(sent_inv):   # 納品ごとに端数や値引きを直接直している
+                amount = inv_total
         out.append({
             "client_id": c["id"], "name": c["name"], "count": count, "total_kg": total_kg,
             "qty": qty, "unit_kg": unit_kg, "price": price, "from_invoices": from_invoices,
-            "amount": int(round(qty * price)), "warning": warning, "rows": sm["rows"],
+            "price_excl": excl, "lines": lines, "inv_total": inv_total, "inv_count": len(sent_inv),
+            "ship_kg": ship_kg, "amount": amount, "warning": warning, "rows": sm["rows"],
             "existing": [{"status": p.get("status"), "amount": p.get("amount"), "issue_date": p.get("issue_date")}
                          for p in ex],
             "monthly": [{"status": p.get("status"), "amount": p.get("amount"), "doc_number": p.get("doc_number")}
@@ -270,7 +382,7 @@ def prepare_month(client_id: str, ym: str, issue_date: date, total_kg: float | N
 
     出荷の件数・数量は確定済みの出荷から出す。total_kg（数量の手修正）、unit_kg・unit_price
     （単位と単価。例：30kgあたり14,000円）、amount（金額の手修正）を渡すと、その値で作る。
-    省略時は請求先マスタの単位・単価で、数量×単価を自動計算する。
+    省略時は month_summary の単位・単価（納品ごとの請求書の単価。無ければ請求先マスタ）で計算する。
     """
     client = get_client(client_id)
     if not client:
@@ -282,11 +394,20 @@ def prepare_month(client_id: str, ym: str, issue_date: date, total_kg: float | N
     kg = float(total_kg) if total_kg is not None else (row["total_kg"] if row else 0.0)
     if not row or (row["count"] <= 0 and total_kg is None) or kg <= 0:
         return {"ok": False, "msg": f"{ym} の出荷がないため作成しませんでした"}
-    ukg = float(unit_kg or row["unit_kg"])
-    price = float(unit_price if unit_price is not None else row["price"])
-    qty = kg / ukg
-    r = prepare_manual(client_id, issue_date, qty, price, unit_kg=ukg,
-                       amount_override=int(amount) if amount is not None else None)
+    same = abs(kg - row["total_kg"]) < 0.01
+    if unit_price is None and row["lines"]:      # 単価の違う品目がある月：納品ごとの請求書の品目を、そのまま並べる
+        if not same or (amount is not None and int(amount) != row["amount"]):
+            return {"ok": False, "msg": "単価の違う品目が混ざっているため、この表では数量・金額を直せません。"
+                    "納品ごとの請求書を直すか、作成した後に「修正して作り直す」で直してください"}
+        r = prepare_manual(client_id, issue_date, 0, 0, items=row["lines"])
+    else:
+        ukg = float(unit_kg or row["unit_kg"])
+        price = float(unit_price if unit_price is not None else row["price"])
+        excl = row["price_excl"] if unit_price is None else None
+        if amount is None:
+            amount = row["amount"] if unit_price is None and same else line_total(kg, ukg, price, excl)
+        r = prepare_manual(client_id, issue_date, kg / ukg, price, unit_kg=ukg,
+                           amount_override=int(amount), unit_price_excl=excl)
     if not r.get("ok"):
         return r
     allp = get_pendings(fresh=True)
@@ -472,6 +593,8 @@ def regenerate_pending(pending_key: str, qty: float, unit_price: float,
         p["prev_path"] = old_path or p.get("prev_path", "")
     allp[pending_key] = p
     _save_pendings(allp)
+    if p.get("status") == "sent":
+        _learn_price(p, allp)
     return {"ok": True, "amount": amount, "qty": qty}
 
 
@@ -481,7 +604,7 @@ def item_with_unit(desc: str, unit_kg: float | None) -> str:
     数量は「単位kgあたり何個」で出すので、品名の重さが単位と違うと、品名と量が食い違って見える
     （例：30kg単位で請求するのに品名が「5㎏」のまま）。末尾の重さを外して、単位の重さを付け直す。
     """
-    base = re.sub(r"[\s　]*[\d.]+[\s　]*(?:㎏|kg|KG|Kg|キロ)[\s　]*$", "", desc or "").rstrip()
+    base = _base_name(desc)
     if not unit_kg:
         return desc or ""
     return f"{base} {unit_kg:g}㎏".strip()
@@ -642,6 +765,7 @@ def _finalize_pending(pending_key: str, p: dict, allp: dict) -> None:
     p["synced_to_folder"] = False
     allp[pending_key] = p
     _save_pendings(allp)
+    _learn_price(p, allp)
     hist = db.get_setting(HISTORY_KEY) or []
     hist.append({k: p[k] for k in ("client_id", "client_name", "target_ym",
                                    "doc_number", "amount", "sent_at")})

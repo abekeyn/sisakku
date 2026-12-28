@@ -750,7 +750,7 @@ def _login_css(rise: str) -> str:
     return (
         """
         <style>
-        :root { --kome-ver: "2026-12-25-payslip"; }   /* 公開版がどの版かを、ログイン前に確かめるための印 */
+        :root { --kome-ver: "2026-12-28-price"; }   /* 公開版がどの版かを、ログイン前に確かめるための印 */
         .stApp { background: #101138 !important; }
         header[data-testid="stHeader"] { background: transparent !important; }
 

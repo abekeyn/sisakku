@@ -2524,7 +2524,7 @@ def _render_pending_card(key: str, p: dict) -> None:
 def _monthly_bulk_panel() -> None:
     """その月の確定済みの出荷から、全請求先の請求書をまとめて作る（1ボタン）。作成は裏で行う。
 
-    件数・数量は確定済み（出荷確定した）の出荷から出し、金額は「単位kgあたり◯円」で自動計算する。
+    件数・数量・単価は、納品ごとに確定した請求書から出す。無い請求先は、出荷確定した数量×請求先マスタの単価。
     数量と金額は、表で手修正できる。
     """
     import calendar
@@ -2546,14 +2546,16 @@ def _monthly_bulk_panel() -> None:
     month_end = date(yy, mm, calendar.monthrange(yy, mm)[1])
     issue = c2.date_input("発行日", value=month_end, key=f"mb_date_{ym}", help="通常は月末日です。")
 
-    # 単価の決め方：既定は「30kgあたり14,000円」。請求先マスタの単価を使うこともできる
-    p1, p2, p3 = st.columns([1.2, 1, 1])
-    mode = p1.radio("単価", ["一括指定", "請求先マスタの単価"], horizontal=True, key="mb_mode",
-                    help="一括指定：全員に同じ「単位kgあたり◯円」を使います。")
-    bulk_unit = p2.number_input("単位（kg）", min_value=0.1, value=30.0, step=1.0, key="mb_unit",
-                                disabled=mode != "一括指定")
-    bulk_price = p3.number_input("単位あたりの金額（税込・円）", min_value=0, value=14000, step=100,
-                                 key="mb_price", disabled=mode != "一括指定")
+    # 単価の決め方：既定は請求先ごと。全員一律は、選んだときだけ（一律を既定にしていて、いっぽん様に多く請求した）
+    mode = st.radio("単価", ["請求先ごとの単価", "一括指定"], horizontal=True, key="mb_mode",
+                    help="請求先ごと：納品ごとの請求書の単価、無ければ請求先マスタの単価を使います。"
+                         "一括指定：全員に同じ「単位kgあたり◯円」を使います。")
+    bulk_unit, bulk_price = 30.0, 14000
+    if mode == "一括指定":
+        p2, p3 = st.columns(2)
+        bulk_unit = p2.number_input("単位（kg）", min_value=0.1, value=30.0, step=1.0, key="mb_unit")
+        bulk_price = p3.number_input("単位あたりの金額（税込・円）", min_value=0, value=14000, step=100,
+                                     key="mb_price")
 
     rows = billing.month_summary(ym)
     if not rows:
@@ -2561,12 +2563,21 @@ def _monthly_bulk_panel() -> None:
         return
     ex_label = {"sent": "確定済み", "pending": "未確定"}
 
-    def _unit_price(r):
-        return (bulk_unit, float(bulk_price)) if mode == "一括指定" else (r["unit_kg"], r["price"])
-
     def _auto(kg: float, r) -> int:
-        u, pr = _unit_price(r)
-        return int(round(kg / u * pr)) if kg > 0 else 0
+        if kg <= 0:
+            return 0
+        if mode == "一括指定":
+            return billing.line_total(kg, bulk_unit, float(bulk_price))
+        if abs(kg - r["total_kg"]) < 0.011:
+            return r["amount"]
+        return billing.line_total(kg, r["unit_kg"], r["price"], r["price_excl"])
+
+    def _price_label(r) -> str:
+        if mode == "一括指定":
+            return billing.price_text(bulk_unit, bulk_price)
+        if r["lines"]:
+            return " / ".join(dict.fromkeys(billing.price_text(x["kg"] or 1, x["price"]) for x in r["lines"]))
+        return billing.price_text(r["unit_kg"], r["price"])
 
     def _state(r):
         if r["monthly"]:
@@ -2584,14 +2595,16 @@ def _monthly_bulk_panel() -> None:
         if r["warning"] and r["count"]:
             notes.append("ヤマト取込が未同期の可能性")
         if r.get("from_invoices"):
-            notes.append("出荷の記録がないため、確定済みの請求書（手入力）の合計を表示")
+            notes.append(f"納品ごとの請求書{r['inv_count']}通の合計")
+        elif r["inv_count"]:
+            notes.append("納品ごとの請求書より出荷が多い（請求書を出していない納品がないか確認）")
         return " / ".join(notes)
 
     orig = {r["client_id"]: r for r in rows}
     df = pd.DataFrame([{
         "作成": bool(r["count"] and r["total_kg"] > 0 and not r["existing"] and not r["shared_customer"]),
         "請求先": r["name"], "出荷件数": r["count"], "数量kg": round(r["total_kg"], 2),
-        "金額": _auto(r["total_kg"], r), "状態": _state(r), "注意": _note(r), "id": r["client_id"],
+        "単価": _price_label(r), "金額": _auto(r["total_kg"], r), "状態": _state(r), "注意": _note(r), "id": r["client_id"],
         "_kg0": round(r["total_kg"], 2), "_auto0": _auto(r["total_kg"], r),
     } for r in rows])
     df = df.sort_values(["作成", "出荷件数"], ascending=[False, False]).reset_index(drop=True)
@@ -2600,7 +2613,7 @@ def _monthly_bulk_panel() -> None:
     ed = st.data_editor(
         df, hide_index=True, use_container_width=True,
         key=f"mb_tbl_{ym}_{mode}_{bulk_unit}_{bulk_price}_{made_sig}",
-        disabled=["請求先", "出荷件数", "状態", "注意"],
+        disabled=["請求先", "出荷件数", "単価", "状態", "注意"],
         column_config={
             "id": None, "_kg0": None, "_auto0": None,
             "作成": st.column_config.CheckboxColumn("作成"),
@@ -2622,13 +2635,14 @@ def _monthly_bulk_panel() -> None:
             continue
         if abs(kg - float(r["_kg0"])) > 1e-9 and amt == int(r["_auto0"]):
             amt = _auto(kg, base)
-        picked.append({"id": r["id"], "name": r["請求先"], "kg": kg, "amount": amt, "calc": _auto(kg, base)})
+        picked.append({"id": r["id"], "name": r["請求先"], "kg": kg, "amount": amt, "calc": _auto(kg, base),
+                       "inv": base["inv_total"], "inv_n": base["inv_count"]})
     amount_total = sum(x["amount"] for x in picked)
     u0, p0 = (bulk_unit, bulk_price) if mode == "一括指定" else (None, None)
     st.caption(
-        (f"出荷件数・数量は、その月に**出荷確定した**出荷から出しています。金額は {bulk_unit:g}kgあたり¥{int(bulk_price):,} で"
-         "自動計算（数量を直すと金額も再計算されます）。" if mode == "一括指定" else
-         "出荷件数・数量は、その月に**出荷確定した**出荷から出しています。金額は請求先マスタの単価で自動計算します。")
+        "納品ごとに確定した請求書がある請求先は、その数量と単価の合計です。無い請求先は、**出荷確定した**数量から"
+        + (f"出しています。金額は全員 {bulk_unit:g}kgあたり¥{int(bulk_price):,} で計算しています。" if mode == "一括指定" else
+           "、請求先マスタの単価で計算します。")
         + "金額を直接書き換えると、その金額で作成します。作成済み・出荷のない請求先は、チェックを外してあります。"
           "作った請求書は「未確定」に入るので、内容を確認してから確定できます。")
     if blocked:
@@ -2645,8 +2659,10 @@ def _monthly_bulk_panel() -> None:
              + ("して確定" if confirm_now else "") + (f"（合計 ¥{amount_total:,}）" if picked else ""))
     if _amount_gate(f"mb_go_{ym}", label,
                     [_diff_text(f"{x['name']}：{x['kg']:g}kgの計算は", x["calc"], x["amount"])
-                     for x in picked if x["amount"] != x["calc"]],
-                    head="金額が、数量×単価の計算と違う請求先があります。", disabled=not picked):
+                     for x in picked if x["amount"] != x["calc"]]
+                    + [_diff_text(f"{x['name']}：納品ごとの請求書{x['inv_n']}通の合計は", x["inv"], x["amount"])
+                       for x in picked if x["inv_n"] and abs(x["amount"] - x["inv"]) > x["inv_n"]],
+                    head="金額が、納品ごとの請求書や数量×単価の計算と違う請求先があります。", disabled=not picked):
         def _make_all(items=list(picked), ym=ym, issue=issue, confirm=confirm_now, u0=u0, p0=p0):
             made, fails, confirmed = [], [], 0
             for x in items:
@@ -2711,10 +2727,13 @@ def _billing_issue() -> None:
                                 horizontal=True, key=f"man_mode_{mcid}")
             if man_mode.startswith("複数"):
                 ukg0 = float(mcli.get("unit_kg", billing.UNIT_KG))
-                if prev_multi:
-                    init = [dict(i) for i in prev["items"]]
-                else:
-                    init = [{"name": mcli.get("item_desc", ""), "qty": None, "unit": "個",
+                # この請求先に請求したことのある品目は、直近の単価で並べておく（数量を入れるだけ）
+                init = [dict(i) for i in prev["items"]] if prev_multi else []
+                have = {(billing._base_name(i["name"]), i.get("kg")) for i in init}
+                init += [{**{k: v for k, v in x.items() if k != "date"}, "qty": None}
+                         for x in billing.known_prices(mcid) if (billing._base_name(x["name"]), x["kg"]) not in have]
+                if not init:
+                    init = [{"name": billing.item_with_unit(mcli.get("item_desc", ""), ukg0), "qty": None, "unit": "個",
                              "price": int(mcli.get("price_per_5kg", 4000)), "rate": 8, "kg": ukg0},
                             {"name": "", "qty": None, "unit": "", "price": 0, "rate": 8, "kg": None}]
                 man_items = _invoice_items_editor(f"man_{mcid}", init)
@@ -2734,21 +2753,22 @@ def _billing_issue() -> None:
                 m3, m4 = st.columns(2)
                 # 前回が1品目なら、単位・数量・単価をそのまま初期値にする
                 p_single = prev if (prev and not prev_multi) else None
-                p_ukg = float(p_single.get("unit_kg") or billing.UNIT_KG) if p_single else \
-                    float(mcli.get("unit_kg", billing.UNIT_KG))
+                # 単価は請求先マスタ（確定のたびに更新）。前回の請求書のほうが新しければ、そちら
+                by_master = not p_single or (mcli.get("price_at") or "") >= (p_single.get("prepared_at") or "")
+                p_ukg = float(mcli.get("unit_kg") or billing.UNIT_KG) if by_master else \
+                    float(p_single.get("unit_kg") or billing.UNIT_KG)
                 p_kg = round(float(p_single.get("total_kg") or 0), 2) if p_single else 0.0
-                p_price = int(p_single.get("unit_price") or 0) if p_single else \
-                    int(mcli.get("price_per_5kg", 4000))
+                p_price = int(mcli.get("price_per_5kg", 4000)) if by_master else int(p_single.get("unit_price") or 0)
+                p_excl = mcli.get("price_excl") if by_master else p_single.get("unit_price_excl")
                 man_unit_kg = m3.number_input("単位（kg）", min_value=0.1, step=1.0,
                                               value=p_ukg,
-                                              key=f"man_unit_kg_{mcid}",
+                                              key=f"man_unit_kg_{mcid}_{p_ukg:g}",
                                               help="大口向けに30kg・60kgなど5kg以外の単位でも計算できます")
                 mkg = m4.number_input("数量（kg）", min_value=0.0, step=man_unit_kg, value=p_kg,
                                       key=f"man_kg_{mcid}", help="上の単位あたりの単価で請求額を計算します")
                 m5, m6 = st.columns(2)
                 mprice, mprice_excl = _price_pair(
-                    m5, m6, f"man_price_{mcid}", man_unit_kg, p_price,
-                    p_single.get("unit_price_excl") if p_single else None)
+                    m5, m6, f"man_price_{mcid}", man_unit_kg, p_price, p_excl)
                 man_calc = _line_total(mkg / man_unit_kg, mprice, mprice_excl) if mkg > 0 else 0
                 man_amount = st.number_input(
                     "ご請求額（税込・端数調整したい場合はここで直接変更）", min_value=0,
@@ -3020,6 +3040,11 @@ def _client_form(c: dict, cust_opts: dict, is_new: bool) -> None:
         price = pu2.number_input(f"単価（{unit_kg:g}kgあたり・税込／送料込）",
                                  value=int(c.get("price_per_5kg", 4000)), step=100,
                                  key=f"pr_{fid}")
+        kp = billing.known_prices(c["id"]) if not is_new else []
+        st.caption("この請求先の単価です。請求書を確定するたびに、その単価へ自動で更新されます。"
+                   + ("　品目ごとの直近の単価：" + "／".join(
+                       f"{billing._base_name(x['name'])} {billing.price_text(x['kg'] or 1, x['price'])}（{x['date'][5:].replace('-', '/')}）"
+                       for x in kp) if len(kp) > 1 else ""))
         item = st.text_input("品名（請求書の明細行）",
                              c.get("item_desc", "令和8年度　福島県産 コシヒカリ (精米) 5㎏"),
                              key=f"im_{fid}")
@@ -3056,7 +3081,9 @@ def _client_form(c: dict, cust_opts: dict, is_new: bool) -> None:
             if not cid or not email:
                 st.error("ID と メールアドレスは必須です。")
                 return
+            moved = (int(price), float(unit_kg)) != (int(c.get("price_per_5kg") or 0), float(c.get("unit_kg") or 0))
             billing.upsert_client({
+                **c, **({"price_excl": None, "price_at": datetime.now().isoformat(timespec="seconds")} if moved else {}),
                 "id": cid.strip(), "name": name.strip(), "yomi": yomi.strip(),
                 "invoice_to": invoice_to.strip(), "email": email.strip(),
                 "customer_id": customer_id, "price_per_5kg": int(price),
@@ -3087,7 +3114,8 @@ def _billing_master() -> None:
     # 閉じている請求先の入力欄は作らない（全件ぶん約300個を毎回作り、請求の画面が重かった）
     for c in billing.get_clients():
         mark = "🟢" if c.get("active", True) else "⚪"
-        exp = st.expander(f"{mark} {c['name']} ／ {c['email']}",
+        exp = st.expander(f"{mark} {c['name']} ／ **{billing.price_text(float(c.get('unit_kg') or billing.UNIT_KG), c.get('price_per_5kg', 4000))}**"
+                          + (f" ／ {c['email']}" if "@" in (c.get("email") or "") else ""),
                           key=f"cl_exp_{c['id']}", on_change="rerun")
         if exp.open:
             with exp:
@@ -3660,7 +3688,8 @@ def _quote_issue() -> None:
                "14,000円）に使えます。")
     st.caption("💡 単価は" + ("**税込**で入力してください。" if tax_included else
                "**税別（税抜）**で入力してください。見積金額も税別で印字し、消費税は別掲します。"))
-    init = [{"内容": cli.get("item_desc") or quote.DEFAULT_ITEM["name"], "適用条件": "",
+    init = [{"内容": billing.item_with_unit(cli["item_desc"], cli.get("unit_kg")) if cli.get("item_desc")
+             else quote.DEFAULT_ITEM["name"], "適用条件": "",
              "数量": 1.0, "単位": "個",
              "単価": int(cli.get("price_per_5kg") or quote.DEFAULT_ITEM["price"]),
              "税率": _QUOTE_RATES[0]}]
