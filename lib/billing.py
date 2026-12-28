@@ -735,7 +735,7 @@ def prepare_all(target_ym: str | None = None, soffice: str = "soffice",
               + "\n".join(f"・{a['name']} ¥{a['amount']:,}" for a in waiting),
               priority="high", tags="warning")
 
-    app_url = config.get_secret("APP_URL", "")
+    app_url = config.app_url()
     click = f"{app_url.rstrip('/')}/?tab=billing" if app_url else ""
     actions = f"view, Open app, {click}, clear=true" if click else ""
     if prepared:

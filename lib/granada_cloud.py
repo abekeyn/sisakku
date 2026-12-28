@@ -224,7 +224,7 @@ def prepare(target_ym: str | None = None, soffice: str = "soffice",
     }
     db.set_setting(PENDING_KEY, pending)
 
-    app_url = config.get_secret("APP_URL", "")
+    app_url = config.app_url()
     # ntfyのヘッダ(Click/Actions)はlatin-1のみ→URL・ラベルはASCIIで。本文は日本語OK。
     click = f"{app_url.rstrip('/')}/invoice_approve?invoice={target_ym}" if app_url else ""
     actions = (f"view, Review and Send, {click}, clear=true" if click else "")

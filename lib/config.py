@@ -79,6 +79,20 @@ def database_url() -> str | None:
     return get_secret("DATABASE_URL")
 
 
+def app_url() -> str:
+    """このアプリのアドレス。通知のリンクやShopifyの戻り先に使う（2026-12-28 Google Cloud Runへ一本化）。
+
+    本番のアドレスはDBの設定 app_url に置く。GitHub Actionsやクラウドの APP_URL には、止めた
+    streamlit.app のアドレスが残っていることがあるので、それは使わない。
+    """
+    from . import db
+    for u in (os.environ.get("APP_BASE_URL"), db.get_setting("app_url"), get_secret("APP_URL")):
+        u = str(u or "").strip().rstrip("/")
+        if u.startswith("http") and ".streamlit.app" not in u:
+            return u
+    return ""
+
+
 def app_password() -> str | None:
     """アプリのログインパスワード（共有1つ）。未設定ならログイン不要。"""
     return get_secret("APP_PASSWORD")

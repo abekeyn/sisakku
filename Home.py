@@ -28,7 +28,7 @@ def today() -> date:
 def now_iso() -> str:
     return datetime.now(JST).isoformat()
 
-from lib import (analytics, base_api, billing, bg, bootstrap, costing, db, sales,
+from lib import (analytics, base_api, billing, bg, bootstrap, config, costing, db, sales,
                  exporter, invoice_pdf, komeful, ledger, logic, meishi_ui, payslip, paysheet, postal, print_tray,
                  quick_quote, quote, receipt, seed, shipping, shopify_api, square_pay,
                  stock as stock_mod, stock_ui, ui, yamato)
@@ -39,7 +39,7 @@ bootstrap.ensure_initialized()
 # ShopifyのOAuth連携（アプリのURL＝このアプリ自身）。設定タブの「Shopifyと連携する」
 # から来た場合と、そこから戻ってきた場合の両方をここで受け止める。
 # ログイン後に動くので、実際にログインできる人（自分）が手動でひと通りやる想定。
-_APP_BASE_URL = os.environ.get("APP_BASE_URL", "https://sisakku-eqlo3jkfjonhvpjtbt4zcm.streamlit.app")
+_APP_BASE_URL = config.app_url()
 
 
 def _shopify_oauth_gate() -> None:
