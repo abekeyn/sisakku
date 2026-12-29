@@ -3636,10 +3636,11 @@ def _quote_issue() -> None:
     cid = st.selectbox("宛先", list(copts), format_func=lambda k: copts[k], key="q_cid")
     cli = (billing.get_client(cid) or {}) if cid else {}
 
-    c1, c2 = st.columns(2)
-    to_name = c1.text_input("宛名（「御中」の前）", value=cli.get("invoice_to", ""),
+    c1, ch, c2 = st.columns([2, .8, 2])
+    to_name = c1.text_input("宛名（敬称の前）", value=cli.get("invoice_to", ""),
                             key=f"q_to_{cid}",
                             placeholder="例：株式会社グラナダ 鉄板焼きかいか")
+    honorific = ch.selectbox("敬称", ["御中", "様"], key=f"q_hon_{cid}")
     email = c2.text_input("送付先メールアドレス", value=cli.get("email", ""),
                           key=f"q_mail_{cid}")
 
@@ -3699,7 +3700,7 @@ def _quote_issue() -> None:
                  "単価": it["price"], "税率": _QUOTE_RATES[0 if it["rate"] == 8 else 1]}
                 for it in pre["items"]]
         st.info("「かんたん見積」の内容を明細に入れました（単価は税込）。"
-                "上の「単価の入力・表示」は税込のまま、宛名を入れて発行してください。")
+                "上の「単価の入力・表示」は税込のまま、宛名を確かめて発行してください。")
     edited = st.data_editor(
         pd.DataFrame(init), num_rows="dynamic", use_container_width=True,
         hide_index=True, key=f"q_items_{cid}_{pre['ver'] if pre else 0}",
@@ -3746,11 +3747,11 @@ def _quote_issue() -> None:
             to_name=to_name.strip(), items=items, tax_included=tax_included,
             issue_date=issue_date, doc_no=int(doc_no), valid_until=valid_until,
             title=title, fields=fields, headline=headline, note=note,
-            show_tax=show_tax)
+            show_tax=show_tax, honorific=honorific)
         fname = quote.quote_filename(issue_date, to_name.strip())
         qid = quote.save_quote({
             "doc_no": int(doc_no), "client_id": cid, "to_name": to_name.strip(),
-            "email": email.strip(), "title": title,
+            "honorific": honorific, "email": email.strip(), "title": title,
             "issue_date": issue_date.isoformat(),
             "valid_until": valid_until.isoformat() if valid_until else "",
             "fields": fields, "headline": headline, "note": note,
@@ -3835,20 +3836,71 @@ def _quote_mail_master() -> None:
             st.success("保存しました。次に発行する見積書からこの文面になります。")
 
 
+def _qs_pick_customer() -> None:
+    """かんたん見積で送る相手を選んだら、その住所の都道府県を届け先に入れる。"""
+    cid = st.session_state.get("qs_cust")
+    cust = db.get_customer(cid) if cid else None
+    pref = quick_quote.pref_of(cust.get("address"), cust.get("zip")) if cust else ""
+    if pref:
+        st.session_state["qs_pref"] = pref
+    st.session_state["qs_cust_pref"] = pref
+
+
+def _qs_to_issue(cust: dict | None, items: list[dict]) -> None:
+    """かんたん見積の明細と宛名を「見積書の作成・送信」へ渡す。"""
+    ver = int(st.session_state.get("q_prefill", {}).get("ver", 0)) + 1
+    st.session_state["q_prefill"] = {"ver": ver, "items": items}
+    if not cust:
+        return
+    cli = next((c for c in billing.get_clients() if c.get("customer_id") == cust["id"]), None)
+    if cli:                                   # 請求先マスタにある相手は、その宛名を使う
+        st.session_state["q_cid"] = cli["id"]
+        return
+    st.session_state["q_cid"] = ""
+    st.session_state["q_to_"] = cust["name"]
+    st.session_state["q_hon_"] = quick_quote.honorific_of(cust["name"])
+    st.session_state["q_mail_"] = ""          # 前の相手のメールアドレスを残さない
+
+
 def _quote_simple() -> None:
-    """精米・玄米の数量と届け先の都道府県から、米代＋送料の総額をその場で出す。"""
-    st.caption("数量と届け先を入れると、米代と送料（ヤマト契約運賃・福島発）を足した総額が出ます。"
+    """送る相手（または都道府県）と精米・玄米の数量から、米代＋送料の総額をその場で出す。"""
+    st.caption("送る相手と数量を入れると、米代と送料（ヤマト契約運賃・福島発）を足した総額が出ます。"
                "精米と玄米は同じ箱に入れて、送料がいちばん安くなる箱の分け方で計算します。")
     pr = quick_quote.get_prices()
 
     def _save_prices() -> None:
         quick_quote.save_prices(st.session_state["qs_p_seimai"], st.session_state["qs_p_genmai"])
 
+    custs = {c["id"]: c for c in db.list_customers()}
+
+    def _real(v) -> str:                      # 仮に「0」や「-」で登録された住所は、無いものとして扱う
+        return "" if not str(v or "").strip("0-ー－ 　") else str(v).strip()
+
+    def _cust_label(i) -> str:
+        c = custs[i]
+        area = _real(c.get("address"))[:12]
+        return c["name"] + (f"（{c['company']}）" if c.get("company") else "") + (f"　{area}" if area else "")
+
+    cid = st.selectbox("送る相手（顧客から選ぶ）", list(custs), index=None, format_func=_cust_label,
+                       key="qs_cust", on_change=_qs_pick_customer,
+                       placeholder="名前を入れて検索（顧客にいない相手は、空のまま都道府県を選ぶ）")
+    cust = custs.get(cid)
+    st.session_state.setdefault("qs_pref", "東京都")
     c1, c2, c3 = st.columns([1, 1, 1.3])
     seimai = c1.number_input("精米（kg）", min_value=0.0, step=5.0, value=0.0, key="qs_seimai")
     genmai = c2.number_input("玄米（kg）", min_value=0.0, step=5.0, value=0.0, key="qs_genmai")
-    pref = c3.selectbox("届け先の都道府県", quick_quote.PREFECTURES,
-                        index=quick_quote.PREFECTURES.index("東京都"), key="qs_pref")
+    pref = c3.selectbox("届け先の都道府県", quick_quote.PREFECTURES, key="qs_pref")
+    if cust:
+        home = st.session_state.get("qs_cust_pref", "")
+        where = " ".join(x for x in (_real(cust.get("zip")) and f"〒{cust['zip']}", _real(cust.get("address")),
+                                     _real(cust.get("address2"))) if x)
+        if not home:
+            st.warning(f"{cust['name']} 様の住所から都道府県が読み取れませんでした。"
+                       f"届け先の都道府県を選んでください。（登録の住所：{where or 'なし'}）")
+        elif home != pref:
+            st.warning(f"{cust['name']} 様の登録住所は{home}ですが、{pref}の送料で計算しています。")
+        else:
+            st.caption(f"届け先：{where}")
     with st.expander("米の単価（税込・送料別）を変える"):
         p1, p2 = st.columns(2)
         p1.number_input("精米 5kgあたり（円）", min_value=0, step=100, value=int(pr["seimai"]),
@@ -3865,13 +3917,16 @@ def _quote_simple() -> None:
     e = quick_quote.estimate(seimai, genmai, pref, pr)
     m1, m2, m3 = st.columns(3)
     m1.metric("米代（税込）", f"¥{e['rice']:,}")
-    m2.metric("送料（税込）", f"¥{e['ship']:,}", help=f"運賃 ¥{e['ship_excl']:,}（税抜）＋消費税10%")
+    m2.metric("送料（税込）", f"¥{e['ship']:,}")
     m3.metric("総額（税込）", f"¥{e['total']:,}")
     kg = seimai + genmai
     st.caption(f"{pref}（{e['area']}）／ 合計 {kg:g}kg ／ 1kgあたり ¥{e['total'] / kg:,.0f}（送料込み）")
+    st.caption(f"送料は税込です：ヤマト運賃 ¥{e['ship_excl']:,}（税抜）＋ 消費税10% "
+               f"¥{e['ship'] - e['ship_excl']:,} ＝ ¥{e['ship']:,}")
     st.markdown("**箱の分け方**")
     st.dataframe([{"箱": f"{i}箱目", "重さ": f"{b['kg']}kg", "サイズ": f"{b['size']}",
-                   "運賃（税抜）": f"¥{b['fare']:,}"} for i, b in enumerate(e["boxes"], 1)],
+                   "運賃（税抜）": f"¥{b['fare']:,}",
+                   "運賃（税込）": f"¥{round(b['fare'] * 1.1):,}"} for i, b in enumerate(e["boxes"], 1)],
                  hide_index=True, use_container_width=True)
 
     with st.expander("都道府県（エリア）ごとの総額をくらべる"):
@@ -3883,9 +3938,9 @@ def _quote_simple() -> None:
         st.dataframe(rows, hide_index=True, use_container_width=True)
 
     if st.button("この内容で見積書を作る", key="qs_to_issue", use_container_width=True):
-        ver = int(st.session_state.get("q_prefill", {}).get("ver", 0)) + 1
-        st.session_state["q_prefill"] = {"ver": ver, "items": quick_quote.to_quote_items(e, seimai, genmai, pr)}
-        st.success("明細を取り込みました。「見積書の作成・送信」タブを開いて、宛名を入れて発行してください。")
+        _qs_to_issue(cust, quick_quote.to_quote_items(e, seimai, genmai, pr))
+        st.success("明細" + ("と宛名" if cust else "") + "を取り込みました。「見積書の作成・送信」タブを開いて、"
+                   + ("宛名を確かめて" if cust else "宛名を入れて") + "発行してください。")
 
 
 def _bank_box() -> None:

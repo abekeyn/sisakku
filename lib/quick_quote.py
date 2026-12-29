@@ -11,8 +11,9 @@
 from __future__ import annotations
 
 import math
+import re
 
-from . import db
+from . import db, postal
 
 PRICES_KEY = "quick_quote_prices"   # {"seimai": 円/5kg(税込), "genmai": 円/5kg(税込)}
 DEFAULT_PRICES = {"seimai": 3500.0, "genmai": 3150.0}   # 米代（税込・送料別）。5kgあたり
@@ -50,6 +51,23 @@ RATES = {
     160: (25, [1550, 1200, 1200, 1200, 1200, 1310, 1310, 1430, 1670, 1670, 1950, 3450]),
     180: (30, [2450, 1400, 1400, 1400, 1400, 2010, 2010, 2330, 2570, 2570, 3650, 6150]),
 }
+
+
+def pref_of(address: str, zip_code: str = "") -> str:
+    """住所から都道府県を読む。住所が市から始まるときは郵便番号で調べる。分からなければ空。"""
+    a = re.sub(r"\s", "", str(address or ""))
+    hit = next((p for p in PREFECTURES if a.startswith(p)), "")
+    if not hit and a.startswith("郡山市"):       # 地元は県名を省いて登録することがある
+        return "福島県"
+    if hit or not zip_code:
+        return hit
+    found = postal.lookup_address(zip_code) or ""
+    return next((p for p in PREFECTURES if found.startswith(p)), "")
+
+
+def honorific_of(name: str) -> str:
+    """宛名の敬称。会社・団体らしい名前なら御中、それ以外は様。"""
+    return "御中" if re.search(r"(株式|有限|合同|合資)会社|[（(][株有同][）)]|[㈱㈲]|法人|組合", name or "") else "様"
 
 
 def get_prices() -> dict:

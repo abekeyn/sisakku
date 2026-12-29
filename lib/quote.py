@@ -79,7 +79,7 @@ def render_mail(quote: dict) -> tuple[str, str]:
     """
     t = get_mail_tmpl()
     vals = {
-        "to_name": f"{quote['to_name']}　御中",
+        "to_name": f"{quote['to_name']}　{quote.get('honorific') or '御中'}",
         "title": quote.get("title") or "お米代",
         "amount": quote["amount"],
         # {price} は「¥84,406（税込）」や「¥14,000〜¥15,000（税込・30kgあたり）」。
@@ -97,7 +97,10 @@ def render_mail(quote: dict) -> tuple[str, str]:
         except (KeyError, IndexError, ValueError):
             return s
 
-    return _fmt(t["subject"]), _fmt(t["body"])
+    body = t["body"]
+    if quote.get("honorific") == "様":       # 個人のお客様に「ご担当者様」は付けない
+        body = body.replace("{to_name}\nご担当者様\n", "{to_name}\n", 1)
+    return _fmt(t["subject"]), _fmt(body)
 
 
 # ===== 発番 =====================================================================
@@ -407,7 +410,7 @@ def build_quote_pdf(to_name: str, items: list[dict], tax_included: bool,
                     issue_date: date, doc_no, valid_until: date | None = None,
                     title: str = "", fields: list[dict] | None = None,
                     headline: str = "", note: str = "",
-                    show_tax: bool = True) -> bytes:
+                    show_tax: bool = True, honorific: str = "御中") -> bytes:
     """見積書PDF(bytes)を作る（A4。品目が多ければ続きのページへ送る）。
 
     tax_included=True なら単価・金額を税込で印字する（お客様に伝えている金額を
@@ -437,7 +440,7 @@ def build_quote_pdf(to_name: str, items: list[dict], tax_included: bool,
     text(w - 60, h - 120, f"発行日：{_jp_date(issue_date)}", size=10, align="right")
     text(w - 60, h - 136, f"見積番号：{doc_no}", size=10, align="right")
 
-    atesaki = f"{to_name}　御中"
+    atesaki = f"{to_name}　{honorific}"
     text(60, h - 150, atesaki, size=15)
     c.line(60, h - 156,
            60 + max(240, pdfmetrics.stringWidth(atesaki, pc.FONT_NAME, 15) + 10), h - 156)
@@ -533,7 +536,7 @@ def build_quote_pdf(to_name: str, items: list[dict], tax_included: bool,
         if i:
             c.showPage()
             ty = h - 70
-            text(60, ty + 22, f"{to_name}　御中　／　見積番号：{doc_no}（続き）", size=9)
+            text(60, ty + 22, f"{to_name}　{honorific}　／　見積番号：{doc_no}（続き）", size=9)
         table_header(ty)
         for r in page_rows:
             it = r["it"]
