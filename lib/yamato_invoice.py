@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ヤマトのWeb請求書（請求書・合計金額のPDF）を取りに行き、デスクトップのフォルダに保存する。
+"""ヤマトのWeb請求書（請求書・合計金額のPDF）を取りに行き、Googleドライブの年別フォルダに保存する。
 
 PCの常駐エージェント（agent.py）が実行する。流れ：
 1. ヤマトビジネスメンバーズにログイン（送り状の発行と同じログイン情報）
@@ -15,9 +15,8 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 
-from . import b2_fetch, db, exporter
+from . import b2_fetch, config, db
 
-FOLDER = exporter.DESKTOP / "ヤマト請求書"
 STATE_KEY = "yamato_invoice_state"
 # 自動で取りに行く条件
 FIRST_DAY = 2            # 月末締めの請求書が出そろうのは翌月に入ってから
@@ -51,8 +50,13 @@ def is_due(state: dict, now: datetime) -> bool:
     return not (state.get("fail_month") == month and state.get("fails", 0) >= MAX_FAILS)
 
 
+def folder_for(bill_date: str) -> Path:
+    """締め日の年のフォルダ（例: G:\\マイドライブ\\2026年_請求書・領収書）。"""
+    return config.DRIVE_ROOT / f"{bill_date[:4]}年_請求書・領収書"
+
+
 def _filename(bill_date: str, bill_no: str, folder: Path) -> Path:
-    stem = f"{bill_date.replace('/', '')}_ヤマト運輸_請求書"
+    stem = f"{bill_date.replace('/', '-')}_ヤマト運輸_請求書"     # 同じフォルダの他の書類と名前をそろえる
     path = folder / f"{stem}.pdf"
     if path.exists():                       # 同じ日の請求書が複数あるときは番号を付ける
         path = folder / f"{stem}_{bill_no}.pdf"
@@ -189,7 +193,6 @@ def fetch(progress=None, headful: bool = False) -> dict:
             if not listed:
                 raise b2_fetch.B2Error("請求書の一覧を読めませんでした: " + b2_fetch._dump_page(page, "inv_rows"))
             todo = [r for r in listed if invoice_key(r["bill_no"], r["date"]) not in saved]
-            FOLDER.mkdir(parents=True, exist_ok=True)
             for n, row in enumerate(todo, 1):
                 b2_fetch._emit(progress, 40 + int(55 * n / (len(todo) + 1)),
                                f'{row["date"]} の請求書を保存中（{n}/{len(todo)}）')
@@ -200,7 +203,9 @@ def fetch(progress=None, headful: bool = False) -> dict:
                 if index is None:
                     raise b2_fetch.B2Error("一覧の行が見つからなくなりました: " + b2_fetch._shot(page, "inv_lost"))
                 data = _download_row(ctx, page, index)
-                path = _filename(row["date"], row["bill_no"], FOLDER)
+                folder = folder_for(row["date"])
+                folder.mkdir(exist_ok=True)     # ドライブ自体が無ければ失敗させる（親は作らない）
+                path = _filename(row["date"], row["bill_no"], folder)
                 path.write_bytes(data)
                 entry = {**row, "file": path.name,
                          "saved_at": datetime.now().isoformat(timespec="seconds")}
@@ -224,6 +229,12 @@ def run(progress=None, now: datetime | None = None) -> dict:
     now = now or datetime.now()
     month = now.strftime("%Y-%m")
     state = load_state()
+    if not config.DRIVE_ROOT.exists():
+        # ログイン前にやめる。last_try も失敗回数も増やさないので、つながれば同じ日に取りに行ける
+        at, summary = now.isoformat(timespec="seconds"), "Googleドライブがつながっていないため、保存できませんでした"
+        state.update(ok=False, at=at, summary=summary)
+        db.set_setting(STATE_KEY, state)
+        return {"ok": False, "at": at, "summary": summary}
     state["last_try"] = now.date().isoformat()   # 途中で落ちても、同じ日に何度もログインしない
     db.set_setting(STATE_KEY, state)
     at = now.isoformat(timespec="seconds")

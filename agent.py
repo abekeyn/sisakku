@@ -310,7 +310,7 @@ def _check_b2_history() -> bool:
 
 
 def _run_yamato_invoice() -> None:
-    """ヤマトのWeb請求書を取りに行き、デスクトップの『ヤマト請求書』に保存する。"""
+    """ヤマトのWeb請求書を取りに行き、Googleドライブの年別フォルダに保存する。"""
     from lib import yamato_invoice
     prog = _progress("yamato_invoice_progress")
     prog(5, "PCで処理を開始しました")

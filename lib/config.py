@@ -25,7 +25,8 @@ _SECRETS_FILE = ROOT / ".streamlit" / "secrets.toml"
 # 自動的に素通りし、PC常駐エージェントが後から書き出す。
 # 2026-12-19にOneDriveのデスクトップからGoogleドライブへ移した（PCに書類を残さないため）。
 # PCの起動直後などドライブがつながっていない間は「フォルダが無い」状態になり、つながってから保存される。
-DOCS_ROOT = Path(r"G:\マイドライブ\発行書類")
+DRIVE_ROOT = Path(r"G:\マイドライブ")
+DOCS_ROOT = DRIVE_ROOT / "発行書類"
 OLD_DOCS_ROOT = Path(r"C:\Users\wolhp\OneDrive\デスクトップ\発行書類")
 
 

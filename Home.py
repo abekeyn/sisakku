@@ -4349,7 +4349,7 @@ def _yamato_invoice_box() -> None:
     latest = f'　最新 {saved[0]["date"]}締め ¥{saved[0]["amount"]:,}' if saved else ""
     with st.expander(f"🚚 ヤマトの請求書{latest}"):
         st.caption("毎月2日以降に、PCの常駐プログラムが新しい請求書を取りに行き、"
-                   "デスクトップの「ヤマト請求書」フォルダに保存します（PCが起動しているとき）。")
+                   "Googleドライブの「（年）_請求書・領収書」フォルダに保存します（PCが起動しているとき）。")
         if state.get("at"):
             (st.caption if state.get("ok") else st.error)(
                 f'前回（{state["at"][:16].replace("T", " ")}）：{state.get("summary", "")}')
